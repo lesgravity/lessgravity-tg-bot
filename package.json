@@ -1,0 +1,37 @@
+{
+  "name": "lessgravity-tg-bot",
+  "version": "1.0.0",
+  "description": "Server-wide 24/7 Telegram Bot plugin for Lessgravity: manage AI sessions, monitor accounts/models/proxies/PC Bridge, approve PC tool calls, and receive customizable quota & status notifications.",
+  "license": "MIT",
+  "author": "Lessgravity",
+  "homepage": "https://github.com/lesgravity/lessgravity-tg-bot#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lesgravity/lessgravity-tg-bot.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lesgravity/lessgravity-tg-bot/issues"
+  },
+  "keywords": [
+    "lessgravity",
+    "lessgravity-plugin",
+    "telegram",
+    "telegram-bot",
+    "notifications",
+    "quotas",
+    "sessions",
+    "server",
+    "24-7"
+  ],
+  "type": "module",
+  "main": "./server/index.mjs",
+  "exports": {
+    ".": "./server/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test --test-force-exit tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,256 @@
+{
+  "id": "lessgravity-tg-bot",
+  "name": "lessgravity-tg-bot",
+  "version": "1.0.0",
+  "description": "Серверный Telegram-бот 24/7 для Lessgravity: вход пользователей по API-токену, управление сессиями, просмотр статусов и настраиваемые уведомления об обновлении квот аккаунтов.",
+  "author": "Lessgravity",
+  "icon": "assets/logo.svg",
+  "homepage": "https://github.com/lesgravity/lessgravity-tg-bot",
+  "repository": "https://github.com/lesgravity/lessgravity-tg-bot",
+  "license": "MIT",
+  "keywords": [
+    "lessgravity-plugin",
+    "telegram",
+    "bot",
+    "notifications",
+    "quotas",
+    "sessions",
+    "server"
+  ],
+  "runtime": "server",
+  "allowedScopes": ["global"],
+  "capabilities": ["service", "events", "routes", "ui"],
+  "permissions": [
+    "sessions:read",
+    "sessions:write",
+    "messages:send",
+    "models:read",
+    "events:subscribe",
+    "network:outbound",
+    "storage:kv",
+    "routes:register"
+  ],
+  "engine": {
+    "entry": "server/index.mjs",
+    "service": {
+      "autoStart": true,
+      "restartOnCrash": true,
+      "maxRestarts": 10
+    },
+    "events": [
+      "account.updated",
+      "session.status",
+      "session.message",
+      "session.question",
+      "session.question_resolved",
+      "pc_approval.requested",
+      "pc_approval.resolved",
+      "pc_bridge.status",
+      "proxy.updated",
+      "plugins.updated"
+    ],
+    "routes": [
+      {
+        "method": "POST",
+        "path": "/webhook",
+        "auth": "public",
+        "description": "Telegram Bot API Webhook receiver (protected by X-Telegram-Bot-Api-Secret-Token)"
+      },
+      {
+        "method": "GET",
+        "path": "/status",
+        "auth": "user",
+        "description": "Telegram Bot status, mode, bot username, and linked users summary"
+      },
+      {
+        "method": "GET",
+        "path": "/me",
+        "auth": "user",
+        "description": "Authenticated user's linked Telegram chats and notification preferences"
+      },
+      {
+        "method": "POST",
+        "path": "/test-notification",
+        "auth": "user",
+        "description": "Send a test Telegram notification to the authenticated user's linked chats"
+      }
+    ]
+  },
+  "ui": {
+    "statusBadge": "24/7 Telegram",
+    "actions": [
+      {
+        "id": "check_bot",
+        "label": "Проверить бота и соединение",
+        "description": "Проверить токен Telegram Bot API, подключение к Engine и статистику привязанных чатов",
+        "variant": "primary",
+        "target": "server"
+      },
+      {
+        "id": "refresh_commands",
+        "label": "Обновить меню команд в Telegram",
+        "description": "Повторно зарегистрировать список slash-команд в Telegram BotFather API",
+        "variant": "secondary",
+        "target": "server"
+      },
+      {
+        "id": "send_admin_test",
+        "label": "Отправить тест администратору",
+        "description": "Отправить тестовое уведомление во все Telegram-чаты, привязанные к администратору",
+        "variant": "secondary",
+        "target": "server"
+      }
+    ]
+  },
+  "settingsSchema": [
+    {
+      "key": "botToken",
+      "label": "Telegram Bot Token (@BotFather)",
+      "type": "secret",
+      "required": true,
+      "placeholder": "123456789:AAH...",
+      "description": "Токен Telegram-бота от @BotFather. Без токена плагин работает в режиме ожидания без перезапусков.",
+      "section": "Telegram",
+      "scope": "install"
+    },
+    {
+      "key": "mode",
+      "label": "Режим получения обновлений",
+      "type": "select",
+      "default": "polling",
+      "options": [
+        { "value": "polling", "label": "Long Polling (рекомендуется, работает за NAT/VPN без белого IP)" },
+        { "value": "webhook", "label": "Webhook (HTTPS URL -> /api/plugins/ext/<pluginId>/webhook)" }
+      ],
+      "description": "Long Polling не требует публичного домена. Webhook снижает задержку, но требует доступный HTTPS-адрес сервера.",
+      "section": "Telegram",
+      "scope": "install"
+    },
+    {
+      "key": "webhookUrl",
+      "label": "Webhook URL (только для режима webhook)",
+      "type": "string",
+      "default": "",
+      "placeholder": "https://lg.example.com/api/plugins/ext/plg_.../webhook",
+      "description": "Полный HTTPS-адрес маршрута /webhook этого плагина на сервере Lessgravity.",
+      "section": "Telegram",
+      "scope": "install"
+    },
+    {
+      "key": "webhookSecret",
+      "label": "Webhook Secret Token",
+      "type": "secret",
+      "default": "",
+      "placeholder": "Автогенерация при пустом значении",
+      "description": "Секретный заголовок X-Telegram-Bot-Api-Secret-Token для защиты /webhook. Если пусто, генерируется автоматически.",
+      "section": "Telegram",
+      "scope": "install"
+    },
+    {
+      "key": "telegramApiBaseUrl",
+      "label": "Telegram Bot API Base URL",
+      "type": "string",
+      "default": "https://api.telegram.org",
+      "placeholder": "https://api.telegram.org",
+      "description": "Базовый URL Telegram Bot API (можно указать локальный Bot API сервер или обратный прокси).",
+      "section": "Telegram",
+      "scope": "install"
+    },
+    {
+      "key": "telegramProxyUrl",
+      "label": "HTTP/HTTPS прокси для Telegram API",
+      "type": "string",
+      "default": "",
+      "placeholder": "http://127.0.0.1:7890",
+      "description": "Необязательный HTTP/HTTPS прокси для доступа сервера к api.telegram.org.",
+      "section": "Telegram",
+      "scope": "install"
+    },
+    {
+      "key": "engineApiUrl",
+      "label": "URL Lessgravity Engine API",
+      "type": "string",
+      "default": "",
+      "placeholder": "http://127.0.0.1:8787",
+      "description": "Локальный адрес Lessgravity Engine (по умолчанию http://127.0.0.1:8787). Изменяйте только при нестандартном порте.",
+      "section": "Подключение и доступ",
+      "scope": "install"
+    },
+    {
+      "key": "allowedTelegramIds",
+      "label": "Белый список Telegram User/Chat ID",
+      "type": "string",
+      "default": "",
+      "placeholder": "123456789, 987654321 (пусто = открыто для всех с API-токеном)",
+      "description": "Через запятую Telegram ID пользователей/чатов, которым разрешён доступ к боту. Пусто = любой пользователь с валидным API-токеном Lessgravity.",
+      "section": "Подключение и доступ",
+      "scope": "install"
+    },
+    {
+      "key": "autoDeleteLoginMessages",
+      "label": "Автоудаление сообщений с API-токеном при /login",
+      "type": "boolean",
+      "default": true,
+      "description": "Сразу удалять отправленное пользователем сообщение с API-токеном из истории Telegram-чата после проверки.",
+      "section": "Подключение и доступ",
+      "scope": "install"
+    },
+    {
+      "key": "defaultLanguage",
+      "label": "Язык бота по умолчанию",
+      "type": "select",
+      "default": "ru",
+      "options": [
+        { "value": "ru", "label": "Русский (ru)" },
+        { "value": "en", "label": "English (en)" }
+      ],
+      "description": "Язык интерфейса бота для новых пользователей (каждый пользователь может переключить язык в /notifications).",
+      "section": "Подключение и доступ",
+      "scope": "install"
+    },
+    {
+      "key": "quotaCheckIntervalSec",
+      "label": "Интервал фоновой проверки квот (сек)",
+      "type": "number",
+      "default": 60,
+      "min": 15,
+      "max": 3600,
+      "description": "Как часто плагин проверяет состояние аккаунтов и квот на сервере помимо мгновенных событий EventBus.",
+      "section": "Уведомления и квоты",
+      "scope": "install"
+    },
+    {
+      "key": "quotaLowThresholdPct",
+      "label": "Порог низкой квоты по умолчанию (%)",
+      "type": "number",
+      "default": 20,
+      "min": 1,
+      "max": 90,
+      "description": "Порог остатка квоты по умолчанию для новых пользователей (настраивается индивидуально в боте).",
+      "section": "Уведомления и квоты",
+      "scope": "install"
+    },
+    {
+      "key": "quotaDeltaThresholdPct",
+      "label": "Порог заметного изменения квоты (%)",
+      "type": "number",
+      "default": 10,
+      "min": 1,
+      "max": 100,
+      "description": "Минимальная дельта изменения процента квоты по умолчанию для уведомлений об изменении.",
+      "section": "Уведомления и квоты",
+      "scope": "install"
+    },
+    {
+      "key": "maxSessionReplyChars",
+      "label": "Макс. длина превью ответа сессии (символов)",
+      "type": "number",
+      "default": 3500,
+      "min": 500,
+      "max": 12000,
+      "description": "Ограничение длины ответа ассистента в push-уведомлении о завершении шага сессии.",
+      "section": "Уведомления и квоты",
+      "scope": "install"
+    }
+  ]
+}
