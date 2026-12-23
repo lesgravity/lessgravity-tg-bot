@@ -1,0 +1,11 @@
+name: Предложить улучшение
+description: Идея по новым командам бота, типам уведомлений о квотах или управлению сессиями.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание предложения и сценарий использования
+    validations:
+      required: true

@@ -11,6 +11,7 @@
 Устанавливается глобально на весь сервер Lessgravity Engine, подключается к шине событий `EventBus` и работает круглосуточно 24/7. Каждый пользователь входит в боте по своему API-токену Lessgravity, управляет сессиями, отслеживает статусы сервера/прокси/PC Bridge и настраивает персональные push-уведомления об обновлении квот.
 
 [![CI Tests](https://img.shields.io/github/actions/workflow/status/lesgravity/lessgravity-tg-bot/test.yml?style=flat-square&label=tests&labelColor=0e0e12&color=27272e)](https://github.com/lesgravity/lessgravity-tg-bot/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/lesgravity/lessgravity-tg-bot?style=flat-square&labelColor=0e0e12&color=27272e)](https://github.com/lesgravity/lessgravity-tg-bot/releases)
 [![Lessgravity Plugin v2](https://img.shields.io/badge/Lessgravity-Plugin%20Platform%20v2-27272e?style=flat-square&labelColor=0e0e12)](https://github.com/lesgravity/Lessgravity)
 [![Scope: Global 24/7](https://img.shields.io/badge/Scope-Global%2024%2F7-27272e?style=flat-square&labelColor=0e0e12)](#)
 [![Node.js >= 22](https://img.shields.io/badge/Node.js-%3E%3D22-27272e?style=flat-square&labelColor=0e0e12&logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -140,7 +141,7 @@ https://github.com/lesgravity/lessgravity-tg-bot
 npm test
 ```
 
-Подробнее о правилах участия: [CONTRIBUTING.md](./CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+Подробнее о правилах участия: [CONTRIBUTING.md](./CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) · [Security Policy](https://github.com/lesgravity/.github/blob/main/SECURITY.md).
 
 ---
 

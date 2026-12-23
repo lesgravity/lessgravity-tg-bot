@@ -1,0 +1,42 @@
+name: Сообщить об ошибке
+description: Проблема с работой Telegram-бота, входом по API-токену, управлением сессиями или доставкой уведомлений.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не прикладывайте токен Telegram-бота (`@BotFather`), API-ключи Lessgravity и содержимое `.vault.key`.
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Режим работы бота
+      options:
+        - Long Polling
+        - Webhook
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Версии плагина, Lessgravity Engine и окружение
+      placeholder: например, plugin v1.0.0 · engine v2.48 · Docker Linux x64
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание проблемы и шаги воспроизведения
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи плагина (без токенов)
+      render: shell
+    validations:
+      required: false
