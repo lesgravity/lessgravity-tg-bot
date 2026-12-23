@@ -227,8 +227,25 @@ export default {
           tgError = err instanceof Error ? err.message : String(err)
         }
       }
+      const botLabel = tgMe?.username
+        ? `@${tgMe.username}`
+        : state.botInfo?.username
+          ? `@${state.botInfo.username}`
+          : null
+      const summaryParts = [
+        health?.status === "ok"
+          ? `Engine v${health.version || "?"} доступен`
+          : `Engine недоступен (${health?.error || "error"})`,
+        tgError
+          ? `Telegram ошибка: ${tgError}`
+          : botLabel
+            ? `Бот ${botLabel} (${settings.mode})`
+            : "Режим ожидания (укажите botToken)",
+        `чатов: ${store.getAllChats().length}`,
+      ]
       return {
         ok: Boolean(!tgError && health?.status === "ok"),
+        message: summaryParts.join(" · "),
         botState: state.botState,
         mode: settings.mode,
         botUsername: tgMe?.username || state.botInfo?.username || null,
@@ -247,7 +264,11 @@ export default {
         throw new Error("botToken не настроен")
       }
       await telegram.setMyCommands(BOT_COMMANDS)
-      return { ok: true, commandsCount: BOT_COMMANDS.length }
+      return {
+        ok: true,
+        message: `Меню команд обновлено (${BOT_COMMANDS.length} команд)`,
+        commandsCount: BOT_COMMANDS.length,
+      }
     }
 
     if (actionId === "send_admin_test") {
@@ -267,7 +288,14 @@ export default {
         )
         sentCount += 1
       }
-      return { ok: true, sentCount }
+      return {
+        ok: true,
+        message:
+          sentCount > 0
+            ? `Тестовое уведомление отправлено (чатов: ${sentCount})`
+            : "Нет привязанных Telegram-чатов администратора (войдите через /login в боте)",
+        sentCount,
+      }
     }
 
     return { ok: true, state: state.botState }
