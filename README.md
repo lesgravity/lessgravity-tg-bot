@@ -6,9 +6,14 @@
 
 # lessgravity-tg-bot
 
-**Серверный 24/7 Telegram-бот для [Lessgravity](https://github.com/lesgravity/Lessgravity) с входом по API-токену**
+<p align="center">
+  <a href="./README.md"><img src="https://img.shields.io/badge/Language-English-7C3AED?style=for-the-badge" alt="English" /></a>
+  <a href="./README.ru.md"><img src="https://img.shields.io/badge/Язык-Русский-1F2937?style=for-the-badge" alt="Русский" /></a>
+</p>
 
-Устанавливается глобально на весь сервер Lessgravity Engine, подключается к шине событий `EventBus` и работает круглосуточно 24/7. Каждый пользователь входит в боте по своему API-токену Lessgravity, управляет сессиями, отслеживает статусы сервера/прокси/PC Bridge и настраивает персональные push-уведомления об обновлении квот.
+**24/7 Server-Side Telegram Bot for [Lessgravity](https://github.com/lesgravity/Lessgravity) with API Token Sign-In**
+
+Installs globally across your Lessgravity Engine server, subscribes directly to the `EventBus`, and runs 24/7. Each user signs in with their own Lessgravity API token to manage sessions, monitor server/proxy/PC Bridge health, and configure personalized push notifications for quota changes.
 
 [![CI Tests](https://img.shields.io/github/actions/workflow/status/lesgravity/lessgravity-tg-bot/test.yml?style=flat-square&label=tests&labelColor=0e0e12&color=27272e)](https://github.com/lesgravity/lessgravity-tg-bot/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/lesgravity/lessgravity-tg-bot?style=flat-square&labelColor=0e0e12&color=27272e)](https://github.com/lesgravity/lessgravity-tg-bot/releases)
@@ -22,33 +27,33 @@
 
 ---
 
-## Возможности
+## Features
 
-- **Работает на уровне всего сервера 24/7** (`runtime: "server"`, `allowedScopes: ["global"]`): запускается как фоновый сервис Lessgravity Engine и реагирует мгновенно на события `EventBus` и периодические опросы.
-- **Авторизация пользователей по API-токену** (`/login <token>`):
-  - Автоматически удаляет сообщение с токеном из чата сразу после проверки (`autoDeleteLoginMessages`);
-  - Шифрует токен в покое через **AES-256-GCM** (ключ в `.vault.key` с правами `0600`);
-  - Все запросы к Engine выполняются строго с токеном конкретного пользователя, сохраняя изоляцию прав (RBAC) и маскирование общих аккаунтов.
-- **Управление сессиями из Telegram**:
-  - Список сессий, создание (`/new`), выбор активной сессии и **режим прямого чата** (любое сообщение без команды уходит агенту и автоматически ставится в очередь, если сессия занята);
-  - История сообщений (`/history`), остановка (`/stop`), продолжение, сжатие контекста, переключение модели, переименование, управление очередью и удаление.
-- **Статусы и квоты аккаунтов**:
-  - Прогресс-бары по общему остатку, окнам 5ч / недельному лимиту и группам моделей (`Claude / GPT`, `Gemini`, `PAYG` баланс), таймеры до сброса;
-  - Принудительное обновление квот, включение/отключение аккаунта, статус сервера за 24ч (`/status`), прокси (`/proxies`), PC Bridge (`/pc`).
-- **Интерактивные подтверждения и вопросы агента**:
-  - Запросы подтверждения инструментов ПК (`pc_approval.requested`) приходят с кнопками **Разрешить / Отклонить**;
-  - Вопросы агента (`session.question`) с одиночным/множественным выбором и своим текстовым ответом.
-- **Гибкая настройка уведомлений (`/notifications`)**:
-  - События: восстановление квоты (`0% → 100%`), исчерпание/низкая квота с гистерезисом, дельта изменений, ошибки аккаунта (`401/403`), завершение шага сессии, запросы ПК, вопросы агента, прокси, обновления плагинов (Admin);
-  - Пороги, антиспам-интервал, тихие часы с часовым поясом, пауза на 1ч / 8ч / выключение, охват аккаунтов (`Все видимые` / `Только свои`), фильтр по провайдерам и выбор языка (`RU` / `EN`).
+- **Server-Wide 24/7 Runtime** (`runtime: "server"`, `allowedScopes: ["global"]`): Runs as a persistent Lessgravity Engine background service, reacting immediately to `EventBus` events and scheduled polls.
+- **Per-User API Token Authentication** (`/login <token>`):
+  - Automatically deletes the user's token message from chat right after verification (`autoDeleteLoginMessages`);
+  - Encrypts tokens at rest using **AES-256-GCM** (key stored in `.vault.key` with `0600` permissions);
+  - Executes every Engine API call strictly with the user's own token, preserving RBAC isolation and shared-account masking.
+- **Session Management from Telegram**:
+  - Browse sessions, create new ones (`/new`), attach an active session, and use **direct chat mode** (any plain message goes straight to the agent and is automatically queued if the session is busy);
+  - View message history (`/history`), stop (`/stop`), continue, compact context, switch models, rename, manage the queue, and delete sessions.
+- **Account Status & Quotas**:
+  - Visual progress bars for remaining quota, 5h / weekly windows, model groups (`Claude / GPT`, `Gemini`, `PAYG` balance), and reset countdowns;
+  - Force-refresh quotas, toggle accounts on/off, check 24h server stats (`/status`), inspect proxies (`/proxies`), and monitor PC Bridge (`/pc`).
+- **Interactive Approvals & Agent Questions**:
+  - PC tool approval requests (`pc_approval.requested`) arrive with inline **Approve / Reject** buttons;
+  - Agent questions (`session.question`) support single-select, multi-select, and custom text replies.
+- **Granular Notification Rules (`/notifications`)**:
+  - Triggers: quota recovery (`0% → 100%`), exhausted/low quota with hysteresis, quota delta alerts, account errors (`401/403`), session step completion, PC approval requests, agent questions, proxy events, and plugin updates (Admin);
+  - Custom thresholds, anti-spam cooldowns, timezone-aware quiet hours, snooze for 1h / 8h / off, account scope (`All visible` / `Own only`), provider filters, and interface language (`RU` / `EN`).
 
 ---
 
-## Архитектура
+## Architecture
 
 ```mermaid
 flowchart LR
-    TG["Telegram Bot API\n(Polling или Webhook)"] <-->|"HTTPS / Proxy"| Bot["lessgravity-tg-bot\n(Server Worker 24/7)"]
+    TG["Telegram Bot API\n(Polling or Webhook)"] <-->|"HTTPS / Proxy"| Bot["lessgravity-tg-bot\n(Server Worker 24/7)"]
     Bus["Engine EventBus\n(account, session, approval, question)"] -->|"onEvent()"| Bot
     Bot -->|"Authorization: Bearer <user_token>"| Engine["Lessgravity Engine API\n(/api/sessions, /api/accounts, /api/auth/me)"]
     Bot <-->|"AES-256-GCM"| Vault["Vault Key (.vault.key)\n+ Plugin KV Storage"]
@@ -56,95 +61,95 @@ flowchart LR
 
 ---
 
-## Быстрая установка
+## Quick Installation
 
-1. Создайте бота через [@BotFather](https://t.me/BotFather) командой `/newbot` и скопируйте **Bot Token**.
-2. В веб-интерфейсе или Desktop-приложении Lessgravity (под учётной записью администратора) откройте **Плагины и Харнессы → Установить плагин** и укажите репозиторий:
+1. Create a bot via [@BotFather](https://t.me/BotFather) using `/newbot` and copy your **Bot Token**.
+2. In the Lessgravity Web UI or Desktop app (signed in as an admin), open **Plugins & Harnesses → Install Plugin** and enter the repository URL:
 
 ```text
 https://github.com/lesgravity/lessgravity-tg-bot
 ```
 
-3. Откройте **Настройки → Плагины → lessgravity-tg-bot**, вставьте `botToken` и сохраните настройки — бот запустится автоматически.
-4. Откройте своего бота в Telegram, отправьте `/start` и войдите командой `/login ВАШ_API_ТОКЕН_LESSGRAVITY`.
+3. Open **Settings → Plugins → lessgravity-tg-bot**, paste your `botToken`, and save — the bot starts automatically.
+4. Open your bot in Telegram, send `/start`, and sign in with `/login YOUR_LESSGRAVITY_API_TOKEN`.
 
 ---
 
-## Настройки плагина (`settingsSchema`)
+## Plugin Settings (`settingsSchema`)
 
-| Ключ | Тип | По умолчанию | Описание |
+| Key | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `botToken` | `secret` | — | Токен Telegram-бота от `@BotFather`. Без токена плагин ждёт в режиме `standby`. |
-| `mode` | `select` | `polling` | `polling` (работает без белого IP) или `webhook` (HTTPS). |
-| `webhookUrl` | `string` | `""` | Полный HTTPS-адрес `/api/plugins/ext/<pluginId>/webhook` для режима `webhook`. |
-| `webhookSecret` | `secret` | авто | Секрет заголовка `X-Telegram-Bot-Api-Secret-Token`. |
-| `telegramApiBaseUrl` | `string` | `https://api.telegram.org` | Базовый URL Telegram Bot API. |
-| `telegramProxyUrl` | `string` | `""` | Необязательный HTTP/HTTPS-прокси для доступа к Telegram API. |
-| `engineApiUrl` | `string` | `http://127.0.0.1:8787` | Адрес Lessgravity Engine API внутри сервера. |
-| `allowedTelegramIds` | `string` | `""` | Белый список Telegram ID через запятую (пусто = открыто для всех с API-токеном). |
-| `autoDeleteLoginMessages` | `boolean` | `true` | Автоматически удалять сообщение пользователя с API-токеном при `/login`. |
-| `defaultLanguage` | `select` | `ru` | Язык интерфейса по умолчанию (`ru` или `en`). |
-| `quotaCheckIntervalSec` | `number` | `60` | Интервал фоновой синхронизации квот и валидации токенов (сек). |
-| `quotaLowThresholdPct` | `number` | `20` | Порог низкой квоты по умолчанию (%). |
-| `quotaDeltaThresholdPct` | `number` | `10` | Дельта изменения квоты по умолчанию (%). |
-| `maxSessionReplyChars` | `number` | `3500` | Максимальная длина ответа ассистента в push-уведомлении. |
+| `botToken` | `secret` | — | Telegram bot token from `@BotFather`. Without a token, the plugin stays in `standby` mode. |
+| `mode` | `select` | `polling` | `polling` (works without a public IP) or `webhook` (HTTPS). |
+| `webhookUrl` | `string` | `""` | Full HTTPS URL `/api/plugins/ext/<pluginId>/webhook` for `webhook` mode. |
+| `webhookSecret` | `secret` | auto | Secret for the `X-Telegram-Bot-Api-Secret-Token` header. |
+| `telegramApiBaseUrl` | `string` | `https://api.telegram.org` | Telegram Bot API base URL. |
+| `telegramProxyUrl` | `string` | `""` | Optional HTTP/HTTPS proxy for reaching the Telegram API. |
+| `engineApiUrl` | `string` | `http://127.0.0.1:8787` | Internal Lessgravity Engine API URL on the server. |
+| `allowedTelegramIds` | `string` | `""` | Comma-separated allowlist of Telegram user IDs (empty = open to anyone with a valid API token). |
+| `autoDeleteLoginMessages` | `boolean` | `true` | Automatically delete the user's `/login` message containing their API token. |
+| `defaultLanguage` | `select` | `ru` | Default bot interface language (`ru` or `en`). |
+| `quotaCheckIntervalSec` | `number` | `60` | Background interval for quota syncing and token validation (sec). |
+| `quotaLowThresholdPct` | `number` | `20` | Default low-quota alert threshold (%). |
+| `quotaDeltaThresholdPct` | `number` | `10` | Default quota delta alert threshold (%). |
+| `maxSessionReplyChars` | `number` | `3500` | Maximum length of assistant replies in push notifications. |
 
 ---
 
-## Команды бота
+## Bot Commands
 
-| Команда | Назначение |
+| Command | Purpose |
 | :--- | :--- |
-| `/start`, `/menu` | Главное меню с быстрыми кнопками |
-| `/login [токен]` | Привязать аккаунт Lessgravity по API-токену |
-| `/logout` | Отвязать аккаунт и удалить зашифрованный токен |
-| `/whoami` | Профиль пользователя, роль и права |
-| `/sessions` | Список сессий и управление ими |
-| `/new [название]` | Создать и активировать новую сессию |
-| `/stop` | Остановить текущую активную сессию |
-| `/history` | Показать последние сообщения активной сессии |
-| `/detach` | Отвязать активную сессию от чата |
-| `/quotas`, `/accounts` | Квоты и здоровье аккаунтов |
-| `/status` | Статус сервера, статистика за 24ч и состояние бота |
-| `/models` | Доступные модели и переключение модели сессии |
-| `/proxies` | Список прокси и их проверка |
-| `/pc` | Статус PC Bridge и ожидающие подтверждения |
-| `/notifications` | Меню настройки уведомлений, порогов и тихих часов |
-| `/admin` | Панель администратора (опрос квот, сброс кулдаунов, пользователи) |
-| `/cancel` | Отменить текущий текстовый ввод |
+| `/start`, `/menu` | Main menu with quick action buttons |
+| `/login [token]` | Link a Lessgravity account using an API token |
+| `/logout` | Unlink the account and wipe the encrypted token |
+| `/whoami` | Show user profile, role, and permissions |
+| `/sessions` | List and manage sessions |
+| `/new [title]` | Create and attach a new session |
+| `/stop` | Stop the currently active session |
+| `/history` | Show recent messages from the active session |
+| `/detach` | Detach the active session from this chat |
+| `/quotas`, `/accounts` | View account quotas and health |
+| `/status` | Server status, 24h stats, and bot diagnostics |
+| `/models` | Browse available models and switch the session model |
+| `/proxies` | List and probe proxies |
+| `/pc` | PC Bridge status and pending approval requests |
+| `/notifications` | Configure notifications, thresholds, and quiet hours |
+| `/admin` | Admin panel (poll quotas, reset cooldowns, manage users) |
+| `/cancel` | Cancel the current text input prompt |
 
 ---
 
-## HTTP-маршруты плагина (`/api/plugins/ext/<pluginId>/*`)
+## Plugin HTTP Routes (`/api/plugins/ext/<pluginId>/*`)
 
-| Метод | Путь | Авторизация | Назначение |
+| Method | Path | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/webhook` | `public` | Приём обновлений Telegram Webhook (проверка `X-Telegram-Bot-Api-Secret-Token`) |
-| `GET` | `/status` | `user` | Состояние бота, режим, username, число привязанных чатов |
-| `GET` | `/me` | `user` | Привязанные Telegram-чаты и настройки уведомлений текущего пользователя |
-| `POST` | `/test-notification` | `user` | Отправка тестового уведомления в чаты текущего пользователя |
+| `POST` | `/webhook` | `public` | Receive Telegram Webhook updates (verified via `X-Telegram-Bot-Api-Secret-Token`) |
+| `GET` | `/status` | `user` | Bot state, transport mode, username, and linked chat count |
+| `GET` | `/me` | `user` | Current user's linked Telegram chats and notification preferences |
+| `POST` | `/test-notification` | `user` | Send a test notification to the current user's linked chats |
 
 ---
 
-## Безопасность
+## Security
 
-- **AES-256-GCM шифрование токенов**: пользовательские API-токены никогда не сохраняются в открытом виде в KV-хранилище и не выводятся в логи.
-- **Строгая изоляция RBAC**: все операции выполняются через Engine с API-токеном конкретного пользователя; события `EventBus` фильтруются по `ownerUserId` и `canUseSharedAccounts`, а общие аккаунты маскируются для обычных пользователей.
-- **Защита Webhook**: заголовок `X-Telegram-Bot-Api-Secret-Token` проверяется через `crypto.timingSafeEqual`.
-- **Лимиты Telegram**: все `callback_data` гарантированно `<= 64` байт (`CallbackCodec`), длинные ответы разбиваются на части `<= 4000` символов с безопасным фолбэком HTML.
+- **AES-256-GCM token encryption**: User API tokens are never stored in plaintext in KV storage and are never printed to logs.
+- **Strict RBAC isolation**: Every operation runs against the Engine using that specific user's API token; `EventBus` events are filtered by `ownerUserId` and `canUseSharedAccounts`, and shared accounts remain masked for standard users.
+- **Webhook verification**: `X-Telegram-Bot-Api-Secret-Token` is validated using `crypto.timingSafeEqual`.
+- **Telegram protocol safety**: All `callback_data` payloads are guaranteed `<= 64` bytes (`CallbackCodec`), and long messages are split into chunks `<= 4000` characters with safe HTML fallback.
 
 ---
 
-## Разработка и тесты
+## Development & Tests
 
 ```bash
 npm test
 ```
 
-Подробнее о правилах участия: [CONTRIBUTING.md](./CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) · [Security Policy](https://github.com/lesgravity/.github/blob/main/SECURITY.md).
+See our community guidelines: [CONTRIBUTING.md](./CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) · [Security Policy](https://github.com/lesgravity/.github/blob/main/SECURITY.md).
 
 ---
 
-## Лицензия
+## License
 
-Распространяется под лицензией [MIT](./LICENSE).
+Licensed under the [MIT](./LICENSE) License.
