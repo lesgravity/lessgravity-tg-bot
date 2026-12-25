@@ -1,10 +1,11 @@
 /**
- * Stateful account quota & health diff tracker.
- * Compares consecutive account snapshots (overall, 5h, weekly, group windows, health, PAYG balance)
- * and emits structured change descriptors without false-alarming on initial baseline load.
+ * Stateful account quota/health/balance diff tracker & proxy health transition tracker.
+ * Compares consecutive snapshots and emits structured change descriptors without
+ * false-alarming on initial baseline load.
  */
 
 function clampPct(val) {
+  if (val === null || val === undefined) return null
   const n = Number(val)
   if (!Number.isFinite(n)) return null
   return Math.max(0, Math.min(100, Math.round(n)))
@@ -108,26 +109,41 @@ export class QuotaTracker {
   }
 
   removeAccount(accountId) {
-    this.snapshots.delete(String(accountId))
+    const id = String(accountId || "")
+    const prev = this.snapshots.get(id) || null
+    this.snapshots.delete(id)
+    if (!prev) return null
+    return {
+      type: "account_deleted",
+      accountId: id,
+      snapshot: prev,
+    }
   }
 
   /**
    * Observes a new account object and returns detected changes compared to previous state.
    */
-  observe(account, action = "updated") {
+  observe(account, action = "updated", opts = {}) {
     const next = extractAccountSnapshot(account)
     if (!next) return { snapshot: null, changes: [] }
 
     const prev = this.snapshots.get(next.id)
     this.snapshots.set(next.id, next)
 
-    // First observation establishes silent baseline
+    // First observation establishes silent baseline unless explicitly created
     if (!prev) {
+      if (action === "created") {
+        return {
+          snapshot: next,
+          changes: [{ type: "account_created", accountId: next.id }],
+        }
+      }
       return { snapshot: next, changes: [] }
     }
 
     const changes = []
     const windowPairs = this.#collectWindowPairs(prev, next)
+    const modelId = typeof opts.modelId === "string" && opts.modelId.trim() ? opts.modelId.trim() : undefined
 
     let emittedRestore = false
     let emittedDeplete = false
@@ -173,6 +189,7 @@ export class QuotaTracker {
           afterPct: 0,
           deltaPct: -beforePct,
           resetAt,
+          ...(modelId ? { modelId } : {}),
         })
         continue
       }
@@ -202,11 +219,28 @@ export class QuotaTracker {
         type: "quota_depleted",
         accountId: next.id,
         windowKey: "overall",
-        windowLabel: "Overall",
+        windowLabel: modelId || "Overall",
         beforePct: prev.overallRemainingPct ?? 100,
         afterPct: 0,
         deltaPct: -(prev.overallRemainingPct ?? 100),
         resetAt: next.resetAt || next.cooldownUntil,
+        ...(modelId ? { modelId } : {}),
+      })
+    } else if (
+      !emittedRestore &&
+      prev.healthStatus === "rate_limited" &&
+      next.healthStatus === "healthy"
+    ) {
+      emittedRestore = true
+      changes.push({
+        type: "quota_restored",
+        accountId: next.id,
+        windowKey: "overall",
+        windowLabel: "Overall",
+        beforePct: prev.overallRemainingPct ?? 0,
+        afterPct: next.overallRemainingPct ?? 100,
+        deltaPct: (next.overallRemainingPct ?? 100) - (prev.overallRemainingPct ?? 0),
+        resetAt: next.resetAt,
       })
     }
 
@@ -222,6 +256,14 @@ export class QuotaTracker {
           toStatus: next.healthStatus,
         })
       }
+    }
+
+    if (action === "model_unavailable" && modelId) {
+      changes.push({
+        type: "model_unavailable",
+        accountId: next.id,
+        modelId,
+      })
     }
 
     if (
@@ -310,5 +352,43 @@ export class QuotaTracker {
       }
     }
     return pairs
+  }
+}
+
+export class ProxyHealthTracker {
+  constructor() {
+    this.statuses = new Map()
+  }
+
+  seed(proxies) {
+    for (const raw of Array.isArray(proxies) ? proxies : []) {
+      if (!raw || typeof raw !== "object") continue
+      if (raw.id && typeof raw.healthStatus === "string") {
+        this.statuses.set(String(raw.id), raw.healthStatus)
+      }
+    }
+  }
+
+  observe(rawProxy, explicitPreviousStatus) {
+    if (!rawProxy || typeof rawProxy !== "object") return null
+    if (!rawProxy.id || typeof rawProxy.healthStatus !== "string") return null
+    const id = String(rawProxy.id)
+    const toStatus = rawProxy.healthStatus
+    const prev = explicitPreviousStatus || this.statuses.get(id)
+    this.statuses.set(id, toStatus)
+    if (!prev || prev === toStatus) return null
+    if (toStatus === "unchecked") return null
+    return {
+      proxy: {
+        id,
+        name: String(rawProxy.name || rawProxy.host || id),
+        healthStatus: toStatus,
+        latencyMs: Number(rawProxy.latencyMs) || 0,
+        lastError: String(rawProxy.lastError || ""),
+        country: String(rawProxy.country || ""),
+      },
+      fromStatus: prev,
+      toStatus,
+    }
   }
 }

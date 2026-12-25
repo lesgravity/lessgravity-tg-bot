@@ -342,6 +342,37 @@ async function startMockEngineServer() {
     if (url.pathname === "/api/pc-approvals") {
       return json(200, { approvals: [] })
     }
+    if (url.pathname === "/api/user/preferences") {
+      return json(200, {
+        preferences: {
+          notificationPrefs: {
+            quietMode: false,
+            quotaLowThresholdPct: 15,
+            quotaDeltaPct: 20,
+            balanceLowThresholdUsd: 10,
+            events: {
+              accountQuotaRestored: true,
+              accountAddedOrRemoved: true,
+              sessionContextCompacted: true,
+              sessionSubagent: true,
+              followgSynced: true,
+              gitEvents: true,
+              gatewayErrors: true,
+              routesUpdated: true,
+            },
+          },
+        },
+      })
+    }
+    if (url.pathname === "/api/updates/status") {
+      return json(200, {
+        serverVersion: "2.55",
+        serverUpdateAvailable: true,
+        latestEngine: { version: "2.56" },
+        clientVersion: "2.55",
+        clientUpdateAvailable: false,
+      })
+    }
     return json(404, { error: { message: `Unhandled ${req.method} ${url.pathname}` } })
   })
 
@@ -600,7 +631,7 @@ describe("lessgravity-tg-bot End-to-End Integration", () => {
         tg.calls.find((c) => c.method === "sendMessage" && c.body.chat_id === "1001" && /Сессия завершила шаг/i.test(c.body.text))
       )
 
-      // 8. Notifications configurator: toggle quotaRestored, test mute 1h, and verify quiet hours helper
+      // 8. Notifications configurator (5 categories + 25 events + Sync from App + mute 1h + quiet hours)
       tg.calls.length = 0
       tg.pushMessage(1001, 1001, "alice_tg", "/notifications")
       const notifMsg = await waitFor(() =>
@@ -608,10 +639,16 @@ describe("lessgravity-tg-bot End-to-End Integration", () => {
       )
       const eventsCb = notifMsg.body.reply_markup.inline_keyboard[0][0].callback_data
       tg.pushCallback(1001, 1001, "alice_tg", notifMsg.body.message_id || 700, eventsCb)
-      const evMenu = await waitFor(() =>
-        tg.calls.find((c) => c.method === "editMessageText" && /Типы push-уведомлений/i.test(c.body.text))
+      const catMenu = await waitFor(() =>
+        tg.calls.find((c) => c.method === "editMessageText" && /Категории push-уведомлений/i.test(c.body.text))
       )
-      const toggleQuotaRestoredCb = evMenu.body.reply_markup.inline_keyboard[0][0].callback_data
+      // Open first category (Accounts & Quotas)
+      const accountsCatCb = catMenu.body.reply_markup.inline_keyboard[0][0].callback_data
+      tg.pushCallback(1001, 1001, "alice_tg", 700, accountsCatCb)
+      const accCatMenu = await waitFor(() =>
+        tg.calls.find((c) => c.method === "editMessageText" && /Аккаунты и квоты/i.test(c.body.text))
+      )
+      const toggleQuotaRestoredCb = accCatMenu.body.reply_markup.inline_keyboard[0][0].callback_data
       tg.pushCallback(1001, 1001, "alice_tg", 700, toggleQuotaRestoredCb)
       await waitFor(async () => {
         const me = await plugin.onHttpRequest({
@@ -620,8 +657,137 @@ describe("lessgravity-tg-bot End-to-End Integration", () => {
           headers: {},
           actor: { userId: "u_alice", username: "alice", role: "user" },
         })
-        return me.body.chats[0]?.notifications?.quotaRestored === false
+        return me.body.chats[0]?.notifications?.accountQuotaRestored === false
       })
+
+      // Sync from Lessgravity App -> restores accountQuotaRestored=true & enables git/followg/subagent/gateway/routes/compaction
+      const syncAppCb = notifMsg.body.reply_markup.inline_keyboard[3][0].callback_data
+      tg.pushCallback(1001, 1001, "alice_tg", 700, syncAppCb)
+      await waitFor(async () => {
+        const me = await plugin.onHttpRequest({
+          method: "GET",
+          path: "/me",
+          headers: {},
+          actor: { userId: "u_alice", username: "alice", role: "user" },
+        })
+        const n = me.body.chats[0]?.notifications
+        return n?.accountQuotaRestored === true && n?.gitEvents === true && n?.balanceLowThresholdUsd === 10
+      })
+
+      // 8b. Verify all new 25-event notification handlers & RBAC isolation!
+      tg.calls.length = 0
+      // Plan completed (deduplicated)
+      await plugin.onEvent({
+        type: "session.plan",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { plan: { title: "Ship v1.1", steps: [{ status: "done" }, { status: "done" }] } },
+      })
+      await plugin.onEvent({
+        type: "session.plan",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { plan: { title: "Ship v1.1", steps: [{ status: "done" }, { status: "done" }] } },
+      })
+      assert.equal(
+        tg.calls.filter((c) => c.method === "sendMessage" && String(c.body.chat_id) === "1001" && /План выполнения завершён/i.test(c.body.text)).length,
+        1
+      )
+
+      // Context compacted
+      await plugin.onEvent({
+        type: "session.updated",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { action: "context_compacted", session: { title: "Fix Auth Bug" }, context: { fillPct: 0.42 } },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "1001" && /Контекст диалога сжат/i.test(c.body.text) && /42%/.test(c.body.text)))
+
+      // Subagent completed
+      await plugin.onEvent({
+        type: "session.subagent",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { status: "completed", role: "Reviewer", model: "gemini-4-neon", durationMs: 3200, reportPreview: "All checks pass" },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "1001" && /Сабагент завершил работу/i.test(c.body.text) && /Reviewer/.test(c.body.text)))
+
+      // Terminal exited with non-zero code
+      await plugin.onEvent({
+        type: "session.terminal",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { action: "exited", terminal: { id: "t1", name: "tests", exitCode: 2, target: "sandbox" } },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "1001" && /Терминал завершился с ошибкой \(2\)/i.test(c.body.text)))
+
+      // Automation triggered
+      await plugin.onEvent({
+        type: "automation.triggered",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { triggerKind: "quota_reset", sessionTitle: "Fix Auth Bug", promptPreview: "Resume migration" },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "1001" && /Сработала отложенная задача/i.test(c.body.text) && /Квота обновилась/.test(c.body.text)))
+
+      // Followg synced (auto only)
+      await plugin.onEvent({
+        type: "followg.synced",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { manual: false, pcOnline: true, syncedToPc: ["src/a.ts"], syncedToSandbox: [], deletedEverywhere: [] },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "1001" && /Файлы синхронизированы/i.test(c.body.text) && /src\/a\.ts/.test(c.body.text)))
+
+      // Git commit
+      await plugin.onEvent({
+        type: "session.git",
+        userId: "u_alice",
+        sessionId: "sess_alice_1",
+        payload: { action: "commit", mountPath: "lessgravity-tg-bot", hash: "abc1234" },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "1001" && /Git-коммит создан/i.test(c.body.text) && /#abc1234/.test(c.body.text)))
+
+      // Global Proxy degraded -> recovered: ONLY Admin receives global proxy alerts, NOT Alice!
+      tg.calls.length = 0
+      await plugin.onEvent({
+        type: "proxy.updated",
+        userId: null,
+        payload: { action: "health_changed", previousStatus: "healthy", proxy: { id: "px_glob", name: "NL-Core", healthStatus: "degraded", latencyMs: 850, lastError: "timeout" } },
+      })
+      await plugin.onEvent({
+        type: "proxy.updated",
+        userId: null,
+        payload: { action: "health_changed", previousStatus: "degraded", proxy: { id: "px_glob", name: "NL-Core", healthStatus: "healthy", latencyMs: 110 } },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "3003" && /Проблема с прокси NL-Core/i.test(c.body.text)))
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "3003" && /Прокси NL-Core восстановлен/i.test(c.body.text)))
+      assert.equal(tg.calls.some((c) => String(c.body.chat_id) === "1001"), false)
+
+      // Gateway error (HTTP 429) for Alice ONLY (not Bob)
+      tg.calls.length = 0
+      await plugin.onEvent({
+        type: "request.logged",
+        userId: "u_alice",
+        payload: { statusCode: 429, resolvedModel: "gemini-4-neon", provider: "antigravity" },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "1001" && /HTTP 429/i.test(c.body.text)))
+      assert.equal(tg.calls.some((c) => String(c.body.chat_id) === "2002"), false)
+
+      // Harnesses & Plugins updates -> Admin
+      tg.calls.length = 0
+      await plugin.onEvent({
+        type: "harnesses.updated",
+        userId: null,
+        payload: { action: "updates_checked", updatesAvailable: [{ id: "codex", name: "Codex CLI", currentVersion: "0.10", latestVersion: "0.11" }] },
+      })
+      await plugin.onEvent({
+        type: "plugins.updated",
+        userId: null,
+        payload: { action: "update_checked", pluginId: "plg_1", name: "Antigravity Fix", updateAvailable: true, latestVersion: "1.4.0" },
+      })
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "3003" && /обновление оболочки Codex CLI/i.test(c.body.text)))
+      assert.ok(tg.calls.some((c) => String(c.body.chat_id) === "3003" && /обновление плагина/i.test(c.body.text)))
 
       // Mute via mute menu callback and ensure session completion alert is suppressed
       tg.calls.length = 0

@@ -21,6 +21,11 @@ import {
   truncate,
 } from "./format.mjs"
 import { normalizeLang, t } from "./i18n.mjs"
+import {
+  ALL_NOTIFICATION_EVENT_KEYS,
+  NOTIFICATION_CATEGORIES,
+  NOTIFICATION_EVENT_CATALOG,
+} from "./crypto-store.mjs"
 import { EngineApiError } from "./engine-client.mjs"
 import { isChatMuted, isQuietHoursNow } from "./notifier.mjs"
 
@@ -63,6 +68,7 @@ const KNOWN_PROVIDERS = [
 
 const LOW_PCT_STEPS = [5, 10, 15, 20, 25, 30, 50]
 const DELTA_PCT_STEPS = [5, 10, 15, 20, 30, 50]
+const BALANCE_USD_STEPS = [0, 1, 2, 5, 10, 25, 50]
 const INTERVAL_STEPS = [0, 30, 60, 180, 300, 900]
 
 export class BotController {
@@ -1125,15 +1131,20 @@ export class BotController {
       : t(chat.lang, "common.off")
     const scopeLabel = p.accountScope === "own" ? (chat.lang === "en" ? "Own only" : "Только свои") : (chat.lang === "en" ? "All visible" : "Все видимые")
     const providers = Array.isArray(p.providerFilter) && p.providerFilter.length ? p.providerFilter.join(", ") : (chat.lang === "en" ? "All" : "Все")
+    const enabledCount = ALL_NOTIFICATION_EVENT_KEYS.filter((k) => Boolean(p[k])).length
+    const totalCount = ALL_NOTIFICATION_EVENT_KEYS.length
 
     const text =
       t(chat.lang, "notify.title") +
       "\n\n" +
       t(chat.lang, "notify.summary", {
         muteState,
+        enabledCount,
+        totalCount,
         quietState,
         lowPct: p.quotaLowThresholdPct,
         deltaPct: p.quotaDeltaPct,
+        balUsd: p.balanceLowThresholdUsd ?? 5,
         minInterval: p.minNotifyIntervalSec,
         scope: escapeHtml(scopeLabel),
         providers: escapeHtml(providers),
@@ -1142,7 +1153,7 @@ export class BotController {
 
     const rows = [
       [
-        { text: t(chat.lang, "notify.btn.events"), callback_data: this.codec.encode("nt_ev") },
+        { text: t(chat.lang, "notify.btn.events", { on: enabledCount, total: totalCount }), callback_data: this.codec.encode("nt_ev") },
         { text: t(chat.lang, "notify.btn.thresholds"), callback_data: this.codec.encode("nt_th") },
       ],
       [
@@ -1154,10 +1165,13 @@ export class BotController {
         { text: t(chat.lang, "notify.btn.scope", { scope: scopeLabel }), callback_data: this.codec.encode("nt_scp") },
       ],
       [
+        { text: t(chat.lang, "notify.btn.syncApp"), callback_data: this.codec.encode("nt_sync") },
         { text: t(chat.lang, "notify.btn.lang", { lang: chat.lang.toUpperCase() }), callback_data: this.codec.encode("nt_lng") },
-        { text: t(chat.lang, "notify.btn.test"), callback_data: this.codec.encode("nt_tst") },
       ],
-      [{ text: t(chat.lang, "common.menu"), callback_data: this.codec.encode("menu") }],
+      [
+        { text: t(chat.lang, "notify.btn.test"), callback_data: this.codec.encode("nt_tst") },
+        { text: t(chat.lang, "common.menu"), callback_data: this.codec.encode("menu") },
+      ],
     ]
 
     await this.telegram.editOrSend(chat.chatId, messageId, text, {
@@ -1167,48 +1181,90 @@ export class BotController {
 
   async showNotificationsEvents(chat, messageId = null) {
     const p = chat.notifications
-    const fields = [
-      ["quotaRestored", chat.lang === "en" ? "Quota restored" : "Восстановление квот"],
-      ["quotaLow", chat.lang === "en" ? "Low quota / 0%" : "Низкая квота / 0%"],
-      ["quotaChanged", chat.lang === "en" ? "Quota delta changes" : "Изменения квоты (дельта)"],
-      ["accountHealth", chat.lang === "en" ? "Account health (401/403)" : "Здоровье аккаунта (401/403)"],
-      ["sessionCompleted", chat.lang === "en" ? "Session turn finished" : "Завершение шага сессии"],
-      ["sessionApprovals", chat.lang === "en" ? "PC Bridge approvals" : "Запросы подтверждения ПК"],
-      ["sessionQuestions", chat.lang === "en" ? "Agent questions" : "Вопросы агента"],
-      ["pcBridgeStatus", chat.lang === "en" ? "PC online/offline" : "Статус PC Bridge"],
-      ["proxyAlerts", chat.lang === "en" ? "Proxy alerts" : "Проблемы прокси"],
-      ...(chat.role === "admin"
-        ? [["serverEvents", chat.lang === "en" ? "Plugin updates (Admin)" : "Обновления плагинов (Admin)"]]
-        : []),
-    ]
-
-    const rows = []
-    for (let i = 0; i < fields.length; i += 2) {
-      const pair = fields.slice(i, i + 2).map(([key, label]) => ({
-        text: `${p[key] ? "✅" : "⚪"} ${label}`,
-        callback_data: this.codec.encode("nt_tg", key),
-      }))
-      rows.push(pair)
-    }
+    const rows = NOTIFICATION_CATEGORIES.map((cat) => {
+      const items = NOTIFICATION_EVENT_CATALOG.filter((e) => e.category === cat.id)
+      const onCount = items.filter((e) => Boolean(p[e.key])).length
+      const title = chat.lang === "en" ? cat.titleEn : cat.titleRu
+      return [
+        {
+          text: `${cat.icon} ${title} (${onCount}/${items.length})`,
+          callback_data: this.codec.encode("nt_cat", cat.id),
+        },
+      ]
+    })
     rows.push([{ text: t(chat.lang, "common.back"), callback_data: this.codec.encode("nt_main") }])
     await this.telegram.editOrSend(chat.chatId, messageId, t(chat.lang, "notify.eventsTitle"), {
       replyMarkup: { inline_keyboard: rows },
     })
   }
 
+  async showNotificationsCategory(chat, categoryId, messageId = null) {
+    const cat = NOTIFICATION_CATEGORIES.find((c) => c.id === categoryId)
+    if (!cat) {
+      await this.showNotificationsEvents(chat, messageId)
+      return
+    }
+    const p = chat.notifications
+    const items = NOTIFICATION_EVENT_CATALOG.filter((e) => e.category === cat.id)
+    const onCount = items.filter((e) => Boolean(p[e.key])).length
+    const title = chat.lang === "en" ? cat.titleEn : cat.titleRu
+
+    const rows = items.map((item) => [
+      {
+        text: `${p[item.key] ? "✅" : "⚪"} ${chat.lang === "en" ? item.labelEn : item.labelRu}`,
+        callback_data: this.codec.encode("nt_tg", item.key),
+      },
+    ])
+    rows.push([
+      {
+        text: chat.lang === "en" ? "✅ Enable all" : "✅ Вкл. все",
+        callback_data: this.codec.encode("nt_call", cat.id, "1"),
+      },
+      {
+        text: chat.lang === "en" ? "⚪ Disable all" : "⚪ Выкл. все",
+        callback_data: this.codec.encode("nt_call", cat.id, "0"),
+      },
+    ])
+    rows.push([{ text: t(chat.lang, "common.back"), callback_data: this.codec.encode("nt_ev") }])
+
+    await this.telegram.editOrSend(
+      chat.chatId,
+      messageId,
+      t(chat.lang, "notify.categoryTitle", {
+        icon: cat.icon,
+        title: escapeHtml(title),
+        on: onCount,
+        total: items.length,
+      }),
+      { replyMarkup: { inline_keyboard: rows } }
+    )
+  }
+
   async showNotificationsThresholds(chat, messageId = null) {
     const p = chat.notifications
+    const balLabel =
+      Number(p.balanceLowThresholdUsd || 0) > 0
+        ? `$${p.balanceLowThresholdUsd}`
+        : chat.lang === "en"
+          ? "Off"
+          : "Выкл"
     const rows = [
       [
         {
-          text: `${chat.lang === "en" ? "Low threshold" : "Порог низкой квоты"}: ${p.quotaLowThresholdPct}%`,
+          text: `${chat.lang === "en" ? "Low quota threshold" : "Порог низкой квоты"}: ${p.quotaLowThresholdPct}%`,
           callback_data: this.codec.encode("nt_cy", "low"),
         },
       ],
       [
         {
-          text: `${chat.lang === "en" ? "Delta threshold" : "Дельта изменения"}: ${p.quotaDeltaPct}%`,
+          text: `${chat.lang === "en" ? "Quota delta step" : "Дельта изменения квоты"}: ${p.quotaDeltaPct}%`,
           callback_data: this.codec.encode("nt_cy", "delta"),
+        },
+      ],
+      [
+        {
+          text: `${chat.lang === "en" ? "Low PAYG balance" : "Порог низкого баланса PAYG"}: ${balLabel}`,
+          callback_data: this.codec.encode("nt_cy", "balance"),
         },
       ],
       [
@@ -1630,7 +1686,7 @@ export class BotController {
 
     // --- Notifications Configurator ---
     if (action.startsWith("nt_")) {
-      await this.#handleNotificationCallback(chat, messageId, action, args)
+      await this.#handleNotificationCallback(chat, token, messageId, action, args)
       return
     }
 
@@ -1771,7 +1827,7 @@ export class BotController {
     }
   }
 
-  async #handleNotificationCallback(chat, messageId, action, args) {
+  async #handleNotificationCallback(chat, token, messageId, action, args) {
     let updated = chat
     if (action === "nt_main") {
       await this.showNotificationsMain(updated, messageId)
@@ -1779,6 +1835,34 @@ export class BotController {
     }
     if (action === "nt_ev") {
       await this.showNotificationsEvents(updated, messageId)
+      return
+    }
+    if (action === "nt_cat") {
+      await this.showNotificationsCategory(updated, args[0], messageId)
+      return
+    }
+    if (action === "nt_call") {
+      const [catId, enableStr] = args
+      const enable = enableStr === "1"
+      const items = NOTIFICATION_EVENT_CATALOG.filter((e) => e.category === catId)
+      if (items.length > 0) {
+        const patch = {}
+        for (const item of items) patch[item.key] = enable
+        updated = (await this.store.updateNotifications(chat.chatId, patch)) || updated
+      }
+      await this.showNotificationsCategory(updated, catId, messageId)
+      return
+    }
+    if (action === "nt_sync") {
+      const res = await this.#withEngineCall(chat, () => this.engine.getUserPreferences(token))
+      const appNotif = res?.preferences?.notificationPrefs || res?.effective?.notificationPrefs
+      if (appNotif && typeof appNotif === "object") {
+        updated = (await this.store.importFromAppNotificationPrefs(chat.chatId, appNotif)) || updated
+        await this.telegram.sendMessage(chat.chatId, t(updated.lang, "notify.syncedFromApp"))
+      } else {
+        await this.telegram.sendMessage(chat.chatId, t(updated.lang, "notify.syncEmpty"))
+      }
+      await this.showNotificationsMain(updated, messageId)
       return
     }
     if (action === "nt_th") {
@@ -1806,7 +1890,12 @@ export class BotController {
       if (key === "quietHoursEnabled") {
         await this.showNotificationsQuiet(updated, messageId)
       } else {
-        await this.showNotificationsEvents(updated, messageId)
+        const catItem = NOTIFICATION_EVENT_CATALOG.find((e) => e.key === key)
+        if (catItem) {
+          await this.showNotificationsCategory(updated, catItem.category, messageId)
+        } else {
+          await this.showNotificationsEvents(updated, messageId)
+        }
       }
       return
     }
@@ -1823,6 +1912,11 @@ export class BotController {
         const idx = DELTA_PCT_STEPS.indexOf(cur)
         const next = DELTA_PCT_STEPS[(idx + 1) % DELTA_PCT_STEPS.length]
         updated = (await this.store.updateNotifications(chat.chatId, { quotaDeltaPct: next })) || updated
+      } else if (kind === "balance") {
+        const cur = Number(updated.notifications.balanceLowThresholdUsd ?? 5)
+        const idx = BALANCE_USD_STEPS.indexOf(cur)
+        const next = BALANCE_USD_STEPS[(idx + 1) % BALANCE_USD_STEPS.length]
+        updated = (await this.store.updateNotifications(chat.chatId, { balanceLowThresholdUsd: next })) || updated
       } else if (kind === "interval") {
         const cur = updated.notifications.minNotifyIntervalSec
         const idx = INTERVAL_STEPS.indexOf(cur)

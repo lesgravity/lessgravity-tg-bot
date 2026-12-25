@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { QuotaTracker } from "../server/lib/quota-tracker.mjs"
+import { ProxyHealthTracker, QuotaTracker } from "../server/lib/quota-tracker.mjs"
 
 describe("QuotaTracker", () => {
   it("records silent baseline on first observation and detects restore, depletion, partial delta, health, and PAYG balance", () => {
@@ -128,5 +128,46 @@ describe("QuotaTracker", () => {
     }
     const rPayg = tracker.observe(payg2)
     assert.ok(rPayg.changes.some((c) => c.type === "balance_changed" && c.beforeBalance === 10.5 && c.afterBalance === 25))
+
+    // 7. Account created, model_unavailable, and deleted
+    const rCreated = tracker.observe(
+      { id: "acc_new", provider: "codex", label: "Codex New", authType: "oauth", enabled: true, healthStatus: "healthy" },
+      "created"
+    )
+    assert.ok(rCreated.changes.some((c) => c.type === "account_created"))
+
+    const rUnavail = tracker.observe(
+      { id: "acc_new", provider: "codex", label: "Codex New", authType: "oauth", enabled: true, healthStatus: "healthy" },
+      "model_unavailable",
+      { modelId: "gpt-5.3-codex" }
+    )
+    assert.ok(rUnavail.changes.some((c) => c.type === "model_unavailable" && c.modelId === "gpt-5.3-codex"))
+
+    const removed = tracker.removeAccount("acc_new")
+    assert.equal(removed?.type, "account_deleted")
+    assert.equal(removed?.snapshot?.label, "Codex New")
+  })
+
+  it("ProxyHealthTracker tracks degraded/blocked transitions and recovery to healthy without false positives", () => {
+    const pt = new ProxyHealthTracker()
+    pt.seed([{ id: "px_1", name: "NL-1", healthStatus: "healthy" }])
+
+    // Same status -> null
+    assert.equal(pt.observe({ id: "px_1", name: "NL-1", healthStatus: "healthy" }), null)
+
+    // Transition healthy -> degraded
+    const t1 = pt.observe({ id: "px_1", name: "NL-1", healthStatus: "degraded", latencyMs: 950, lastError: "timeout" })
+    assert.equal(t1?.fromStatus, "healthy")
+    assert.equal(t1?.toStatus, "degraded")
+
+    // Recovery degraded -> healthy
+    const t2 = pt.observe({ id: "px_1", name: "NL-1", healthStatus: "healthy", latencyMs: 120 })
+    assert.equal(t2?.fromStatus, "degraded")
+    assert.equal(t2?.toStatus, "healthy")
+
+    // Explicit previousStatus without prior seed
+    const t3 = pt.observe({ id: "px_2", name: "DE-2", healthStatus: "blocked" }, "healthy")
+    assert.equal(t3?.fromStatus, "healthy")
+    assert.equal(t3?.toStatus, "blocked")
   })
 })

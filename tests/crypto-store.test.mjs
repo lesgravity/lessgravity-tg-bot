@@ -113,4 +113,58 @@ describe("TokenVault & BotStateStore", () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("migrates legacy v1.0.0 notification keys and imports Lessgravity App notificationPrefs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tg-migrate-"))
+    try {
+      const storage = createMemoryStorage()
+      await storage.set("tg:chats", {
+        "555": {
+          chatId: "555",
+          userId: "u_legacy",
+          username: "legacy",
+          role: "user",
+          tokenEnc: "",
+          notifications: {
+            quotaRestored: false,
+            quotaLow: false,
+            proxyAlerts: false,
+            serverEvents: false,
+          },
+        },
+      })
+      const store = new BotStateStore({ storage, dataDir: dir })
+      await store.load()
+      const chat = store.getChat("555")
+      assert.equal(chat.notifications.accountQuotaRestored, false)
+      assert.equal(chat.notifications.accountQuotaLow, false)
+      assert.equal(chat.notifications.accountQuotaDepleted, false)
+      assert.equal(chat.notifications.proxyHealthChanged, false)
+      assert.equal(chat.notifications.pluginUpdates, false)
+      assert.equal(chat.notifications.harnessUpdates, false)
+      assert.equal(chat.notifications.appAndServerUpdates, false)
+
+      const synced = await store.importFromAppNotificationPrefs("555", {
+        quietMode: false,
+        quotaLowThresholdPct: 15,
+        quotaDeltaPct: 25,
+        balanceLowThresholdUsd: 12.5,
+        events: {
+          accountQuotaRestored: true,
+          gitEvents: true,
+          gatewayErrors: true,
+          sessionSubagent: true,
+        },
+      })
+      assert.equal(synced.notifications.accountQuotaRestored, true)
+      assert.equal(synced.notifications.gitEvents, true)
+      assert.equal(synced.notifications.gatewayErrors, true)
+      assert.equal(synced.notifications.sessionSubagent, true)
+      assert.equal(synced.notifications.quotaLowThresholdPct, 15)
+      assert.equal(synced.notifications.quotaDeltaPct, 25)
+      assert.equal(synced.notifications.balanceLowThresholdUsd, 12.5)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

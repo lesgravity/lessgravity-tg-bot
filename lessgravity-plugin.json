@@ -1,8 +1,8 @@
 {
   "id": "lessgravity-tg-bot",
   "name": "lessgravity-tg-bot",
-  "version": "1.0.0",
-  "description": "Серверный Telegram-бот 24/7 для Lessgravity: вход пользователей по API-токену, управление сессиями, просмотр статусов и настраиваемые уведомления об обновлении квот аккаунтов.",
+  "version": "1.1.0",
+  "description": "Серверный Telegram-бот 24/7 для Lessgravity: вход пользователей по API-токену, управление сессиями, просмотр статусов и 25 настраиваемых типов уведомлений (квоты, сессии, PC Bridge, Git, прокси, шлюз, обновления).",
   "author": "Lessgravity",
   "icon": "assets/logo.svg",
   "homepage": "https://github.com/lesgravity/lessgravity-tg-bot",
@@ -41,13 +41,23 @@
       "account.updated",
       "session.status",
       "session.message",
+      "session.updated",
       "session.question",
       "session.question_resolved",
+      "session.plan",
+      "session.subagent",
+      "session.terminal",
+      "automation.triggered",
       "pc_approval.requested",
       "pc_approval.resolved",
       "pc_bridge.status",
+      "followg.synced",
+      "session.git",
       "proxy.updated",
-      "plugins.updated"
+      "request.logged",
+      "routes.updated",
+      "plugins.updated",
+      "harnesses.updated"
     ],
     "routes": [
       {
@@ -238,6 +248,17 @@
       "min": 1,
       "max": 100,
       "description": "Минимальная дельта изменения процента квоты по умолчанию для уведомлений об изменении.",
+      "section": "Уведомления и квоты",
+      "scope": "install"
+    },
+    {
+      "key": "balanceLowThresholdUsd",
+      "label": "Порог низкого баланса PAYG по умолчанию ($)",
+      "type": "number",
+      "default": 5,
+      "min": 0,
+      "max": 10000,
+      "description": "Порог остатка баланса PAYG-аккаунта по умолчанию (0 = без порога, настраивается индивидуально в боте).",
       "section": "Уведомления и квоты",
       "scope": "install"
     },

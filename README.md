@@ -43,9 +43,14 @@ Installs globally across your Lessgravity Engine server, subscribes directly to 
 - **Interactive Approvals & Agent Questions**:
   - PC tool approval requests (`pc_approval.requested`) arrive with inline **Approve / Reject** buttons;
   - Agent questions (`session.question`) support single-select, multi-select, and custom text replies.
-- **Granular Notification Rules (`/notifications`)**:
-  - Triggers: quota recovery (`0% → 100%`), exhausted/low quota with hysteresis, quota delta alerts, account errors (`401/403`), session step completion, PC approval requests, agent questions, proxy events, and plugin updates (Admin);
-  - Custom thresholds, anti-spam cooldowns, timezone-aware quiet hours, snooze for 1h / 8h / off, account scope (`All visible` / `Own only`), provider filters, and interface language (`RU` / `EN`).
+- **Granular 25-Event Notification System (`/notifications`)**:
+  - **5 Categories**:
+    1. *Accounts & Quotas (7)*: quota restored (`0% → 100%`), low quota (with hysteresis), quota exhausted (`0% / 429`), quota delta, account health (`401 / 403 / error / model unavailable`), PAYG balance & low-balance threshold (`$`), account added/removed;
+    2. *Agent & Sessions (8)*: turn completed (with duration & reply preview), session error, agent question, execution plan completed, context compacted, subagent finished/failed, terminal exited (`exit ≠ 0`), scheduled queue triggers (`automation.triggered`: Cron / timer / quota reset / PC online / session idle);
+    3. *PC Bridge & Files (4)*: PC action approvals, PC online/offline transitions, background `.followg` sync, workspace Git operations (`commit`, `push`, `pull`, `sync`, `attach`, `detach`);
+    4. *Network & Gateway (3)*: proxy health transitions (degraded / blocked / recovered), API Gateway errors (`HTTP 4xx/5xx`), model routing rule changes;
+    5. *System & Updates (3)*: plugin updates & checks, CLI harness installs/updates/errors, Lessgravity Engine & Desktop release alerts;
+  - Custom thresholds (`%`, `Δ%`, `$`), anti-spam cooldowns, timezone-aware quiet hours, snooze (`1h` / `8h` / mute), account scope (`All visible` / `Own only`), provider filters, 1-tap **Sync from Lessgravity App**, and interface language (`RU` / `EN`).
 
 ---
 
@@ -92,6 +97,7 @@ https://github.com/lesgravity/lessgravity-tg-bot
 | `quotaCheckIntervalSec` | `number` | `60` | Background interval for quota syncing and token validation (sec). |
 | `quotaLowThresholdPct` | `number` | `20` | Default low-quota alert threshold (%). |
 | `quotaDeltaThresholdPct` | `number` | `10` | Default quota delta alert threshold (%). |
+| `balanceLowThresholdUsd` | `number` | `5` | Default low PAYG balance threshold in USD (`0` disables). |
 | `maxSessionReplyChars` | `number` | `3500` | Maximum length of assistant replies in push notifications. |
 
 ---

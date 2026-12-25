@@ -83,6 +83,10 @@ export function healthBadge(status, lang = "ru") {
         return "⛔ 403 forbidden"
       case "expired_401":
         return "🔒 401 expired"
+      case "degraded":
+        return "🟠 degraded"
+      case "blocked":
+        return "⛔ blocked"
       case "disabled":
         return "⚪ disabled"
       case "error":
@@ -100,6 +104,10 @@ export function healthBadge(status, lang = "ru") {
       return "⛔ блок 403"
     case "expired_401":
       return "🔒 токен 401"
+    case "degraded":
+      return "🟠 нестабилен"
+    case "blocked":
+      return "⛔ заблокирован"
     case "disabled":
       return "⚪ отключён"
     case "error":

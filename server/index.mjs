@@ -10,7 +10,7 @@ import { EngineClient } from "./lib/engine-client.mjs"
 import { t } from "./lib/i18n.mjs"
 import { escapeHtml } from "./lib/format.mjs"
 import { NotificationDispatcher } from "./lib/notifier.mjs"
-import { QuotaTracker } from "./lib/quota-tracker.mjs"
+import { ProxyHealthTracker, QuotaTracker } from "./lib/quota-tracker.mjs"
 import { TelegramApiClient, TelegramApiError } from "./lib/telegram-api.mjs"
 
 let runtime = null
@@ -38,6 +38,10 @@ function sanitizeSettings(raw) {
     quotaCheckIntervalSec: Math.max(15, Math.min(3600, Number(cfg.quotaCheckIntervalSec) || 60)),
     quotaLowThresholdPct: Math.max(1, Math.min(90, Number(cfg.quotaLowThresholdPct) || 20)),
     quotaDeltaThresholdPct: Math.max(1, Math.min(100, Number(cfg.quotaDeltaThresholdPct) || 10)),
+    balanceLowThresholdUsd:
+      cfg.balanceLowThresholdUsd !== undefined && Number.isFinite(Number(cfg.balanceLowThresholdUsd))
+        ? Math.max(0, Math.min(10000, Number(cfg.balanceLowThresholdUsd)))
+        : 5,
     maxSessionReplyChars: Math.max(500, Math.min(12000, Number(cfg.maxSessionReplyChars) || 3500)),
   }
 }
@@ -76,6 +80,7 @@ export default {
       defaultThresholds: {
         quotaLowThresholdPct: settings.quotaLowThresholdPct,
         quotaDeltaPct: settings.quotaDeltaThresholdPct,
+        balanceLowThresholdUsd: settings.balanceLowThresholdUsd,
       },
     })
     await store.load()
@@ -83,6 +88,7 @@ export default {
     const log = (level, msg) => ctx.log(level, msg)
     const engine = new EngineClient({ baseUrl: settings.engineApiUrl, log })
     const quotaTracker = new QuotaTracker(store.getQuotaSnapshots())
+    const proxyTracker = new ProxyHealthTracker()
     const codec = new CallbackCodec()
     const telegram = new TelegramApiClient({
       token: settings.botToken,
@@ -107,6 +113,7 @@ export default {
       telegram,
       engine,
       quotaTracker,
+      proxyTracker,
       codec,
       getSettings: () => settings,
       log,

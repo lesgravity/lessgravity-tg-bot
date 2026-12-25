@@ -254,4 +254,8 @@ export class EngineClient {
   async getUpdatesStatus(token) {
     return await this.#request("GET", "/api/updates/status", { token })
   }
+
+  async getUserPreferences(token) {
+    return await this.#request("GET", "/api/user/preferences", { token })
+  }
 }

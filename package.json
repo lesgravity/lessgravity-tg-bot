@@ -1,6 +1,6 @@
 {
   "name": "lessgravity-tg-bot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Server-wide 24/7 Telegram Bot plugin for Lessgravity: manage AI sessions, monitor accounts/models/proxies/PC Bridge, approve PC tool calls, and receive customizable quota & status notifications.",
   "license": "MIT",
   "author": "Lessgravity",
