@@ -1,7 +1,7 @@
 {
   "id": "lessgravity-tg-bot",
   "name": "lessgravity-tg-bot",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Серверный Telegram-бот 24/7 для Lessgravity: вход пользователей по API-токену, управление сессиями, просмотр статусов и 25 настраиваемых типов уведомлений (квоты, сессии, PC Bridge, Git, прокси, шлюз, обновления).",
   "author": "Lessgravity",
   "icon": "assets/logo.svg",

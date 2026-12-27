@@ -876,4 +876,171 @@ describe("lessgravity-tg-bot End-to-End Integration", () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("sorts sessions by true last message time, lists all unlimited PC Bridge connections with pagination, and paginates country-sorted proxies", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tg-v120-"))
+    const storage = createKvStorage()
+    const tg = await startMockTelegramServer()
+
+    const requests = []
+    const sessions = [
+      // Simulate `.followg` sync clobbering updatedAt in reverse order!
+      { id: "s_old_synced_last", userId: "u_alice", title: "Old Session", model: "gemini-4-neon", status: "idle", createdAt: "2026-12-20T10:00:00Z", updatedAt: "2026-12-27T19:00:05Z" },
+      { id: "s_mid", userId: "u_alice", title: "Middle Session", model: "gemini-4-neon", status: "idle", createdAt: "2026-12-24T10:00:00Z", updatedAt: "2026-12-27T19:00:03Z" },
+      { id: "s_newest_used", userId: "u_alice", title: "Most Recent Chat", model: "gemini-4-neon", status: "idle", createdAt: "2026-12-25T10:00:00Z", updatedAt: "2026-12-27T19:00:01Z" },
+    ]
+    const lastMsgAtBySession = {
+      s_old_synced_last: "2026-12-21T12:00:00Z",
+      s_mid: "2026-12-26T12:00:00Z",
+      s_newest_used: "2026-12-27T18:59:00Z",
+    }
+    const pcClients = [
+      { clientId: "pc_1", userId: "u_alice", hostname: "MacBook-Pro", platform: "darwin", arch: "arm64", connectedAt: "2026-12-27T18:00:00Z", lastHeartbeatAt: "2026-12-27T19:00:06Z" },
+      { clientId: "pc_2", userId: "u_alice", hostname: "Workstation-Win", platform: "win32", arch: "x64", connectedAt: "2026-12-27T18:05:00Z", lastHeartbeatAt: "2026-12-27T19:00:05Z" },
+      { clientId: "pc_3", userId: "u_alice", hostname: "RPi4-Home", platform: "linux", arch: "arm64", connectedAt: "2026-12-27T18:10:00Z", lastHeartbeatAt: "2026-12-27T19:00:04Z" },
+      { clientId: "pc_4", userId: "u_alice", hostname: "Dev-Server", platform: "linux", arch: "x64", connectedAt: "2026-12-27T18:15:00Z", lastHeartbeatAt: "2026-12-27T19:00:03Z" },
+      { clientId: "pc_5", userId: "u_alice", hostname: "Mini-Mac", platform: "darwin", arch: "arm64", connectedAt: "2026-12-27T18:20:00Z", lastHeartbeatAt: "2026-12-27T19:00:02Z" },
+      { clientId: "pc_6", userId: "u_alice", hostname: "Lab-Box", platform: "linux", arch: "x64", connectedAt: "2026-12-27T18:25:00Z", lastHeartbeatAt: "2026-12-27T19:00:01Z" },
+    ]
+    const proxies = [
+      { id: "p_us2", name: "US-Slow", country: "US", healthStatus: "healthy", latencyMs: 180, enabled: true },
+      { id: "p_nl2", name: "NL-Second", country: "NL", healthStatus: "healthy", latencyMs: 70, enabled: true },
+      { id: "p_de1", name: "DE-Fast", country: "DE", healthStatus: "healthy", latencyMs: 35, enabled: true },
+      { id: "p_nl1", name: "NL-Fast", country: "NL", healthStatus: "healthy", latencyMs: 22, enabled: true },
+      { id: "p_fi1", name: "FI-Fast", country: "FI", healthStatus: "healthy", latencyMs: 30, enabled: true },
+      { id: "p_us1", name: "US-Fast", country: "US", healthStatus: "healthy", latencyMs: 110, enabled: true },
+      { id: "p_de2", name: "DE-Second", country: "DE", healthStatus: "healthy", latencyMs: 85, enabled: true },
+      { id: "p_jp1", name: "JP-Fast", country: "JP", healthStatus: "healthy", latencyMs: 140, enabled: true },
+      { id: "p_sg1", name: "SG-Fast", country: "SG", healthStatus: "healthy", latencyMs: 130, enabled: true },
+      { id: "p_fi2", name: "FI-Second", country: "FI", healthStatus: "healthy", latencyMs: 95, enabled: true },
+    ]
+
+    const engServer = createServer(async (req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1")
+      requests.push({ method: req.method, path: url.pathname, search: url.search })
+      const json = (status, data) => {
+        res.writeHead(status, { "Content-Type": "application/json" })
+        res.end(JSON.stringify(data))
+      }
+      if (url.pathname === "/health") return json(200, { status: "ok", serverName: "LG", version: "2.55" })
+      if (url.pathname === "/api/auth/me") {
+        return json(200, {
+          user: { id: "u_alice", username: "alice", displayName: "Alice", role: "user", scopes: ["*"], quotas: { canUseSharedAccounts: true } },
+          server: { name: "LG", version: "2.55", allowPcBridge: true },
+        })
+      }
+      if (url.pathname === "/api/accounts") return json(200, { accounts: [] })
+      if (url.pathname === "/api/sessions") return json(200, { sessions })
+      const msgPageMatch = /^\/api\/sessions\/([^/]+)\/messages$/.exec(url.pathname)
+      if (msgPageMatch) {
+        const sid = msgPageMatch[1]
+        const ts = lastMsgAtBySession[sid]
+        return json(200, { messages: ts ? [{ id: "m1", seq: 1, role: "assistant", content: "ok", createdAt: ts }] : [], totalMessages: ts ? 1 : 0 })
+      }
+      if (url.pathname === "/api/pc-bridge/status") {
+        return json(200, { online: pcClients.length > 0, clients: pcClients, allowPcBridge: true })
+      }
+      if (url.pathname === "/api/pc-bridge/binding" && req.method === "DELETE") {
+        const cid = url.searchParams.get("clientId")
+        const idx = pcClients.findIndex((c) => c.clientId === cid)
+        if (idx >= 0) pcClients.splice(idx, 1)
+        return json(200, { ok: true, disconnected: 1 })
+      }
+      if (url.pathname === "/api/pc-approvals") return json(200, { approvals: [] })
+      if (url.pathname === "/api/proxies") return json(200, { proxies })
+      return json(404, { error: { message: "not found" } })
+    })
+    await new Promise((resolve) => engServer.listen(0, "127.0.0.1", resolve))
+    const engUrl = `http://127.0.0.1:${engServer.address().port}`
+
+    try {
+      await plugin.onStart({
+        plugin: { id: "plg_tg", slug: "lessgravity-tg-bot", dataDir: dir },
+        log: () => {},
+        settings: {
+          get: async () => ({
+            botToken: "12345:TEST_V120",
+            mode: "polling",
+            telegramApiBaseUrl: tg.baseUrl,
+            engineApiUrl: engUrl,
+            defaultLanguage: "ru",
+            quotaCheckIntervalSec: 3600,
+          }),
+        },
+        storage,
+      })
+      await waitFor(() => tg.calls.some((c) => c.method === "setMyCommands"))
+
+      tg.pushMessage(1001, 1001, "alice_tg", "/login tok_alice")
+      await waitFor(() => tg.calls.some((c) => c.method === "sendMessage" && /Вход выполнен/i.test(c.body.text)))
+
+      // 1. /sessions -> Most Recent Chat MUST appear first, ahead of Old Session despite clobbered updatedAt!
+      tg.calls.length = 0
+      tg.pushMessage(1001, 1001, "alice_tg", "/sessions")
+      const sessMsg = await waitFor(() =>
+        tg.calls.find((c) => c.method === "sendMessage" && /Сессии<\/b> \(3\)/i.test(c.body.text))
+      )
+      const idxNewest = sessMsg.body.text.indexOf("Most Recent Chat")
+      const idxMid = sessMsg.body.text.indexOf("Middle Session")
+      const idxOld = sessMsg.body.text.indexOf("Old Session")
+      assert.ok(idxNewest > 0 && idxMid > idxNewest && idxOld > idxMid)
+
+      // 2. /pc -> shows all 6 unlimited PC Bridge connections with pagination + disconnect button
+      tg.calls.length = 0
+      tg.pushMessage(1001, 1001, "alice_tg", "/pc")
+      const pcMsg = await waitFor(() =>
+        tg.calls.find((c) => c.method === "sendMessage" && /Подключено ПК: 🟢 <b>6<\/b>/i.test(c.body.text))
+      )
+      assert.ok(pcMsg.body.text.includes("MacBook-Pro"))
+      assert.ok(pcMsg.body.text.includes("Workstation-Win"))
+      assert.ok(pcMsg.body.text.includes("Mini-Mac"))
+      assert.equal(pcMsg.body.text.includes("Lab-Box"), false) // on page 2!
+
+      // Go to page 2 of PC Bridge
+      const pcNavRow = pcMsg.body.reply_markup.inline_keyboard.find((r) => r.some((b) => /1\/2/.test(b.text)))
+      assert.ok(pcNavRow)
+      const pcNextCb = pcNavRow.find((b) => /Вперёд/.test(b.text)).callback_data
+      tg.pushCallback(1001, 1001, "alice_tg", 801, pcNextCb)
+      const pcPage2 = await waitFor(() =>
+        tg.calls.find((c) => c.method === "editMessageText" && /Lab-Box/.test(c.body.text))
+      )
+      assert.ok(pcPage2.body.text.includes("6. 🐧 <b>Lab-Box</b>"))
+
+      // Disconnect Lab-Box from page 2
+      const dcBtn = pcPage2.body.reply_markup.inline_keyboard[0][0].callback_data
+      tg.pushCallback(1001, 1001, "alice_tg", 801, dcBtn)
+      await waitFor(() => requests.some((r) => r.method === "DELETE" && r.path === "/api/pc-bridge/binding" && r.search === "?clientId=pc_6"))
+
+      // 3. /proxies -> page 1 shows fastest from each country sorted by ping (NL 22, FI 30, DE 35, US 110, SG 130, JP 140), then 2nd tier (NL 70, DE 85)
+      tg.calls.length = 0
+      tg.pushMessage(1001, 1001, "alice_tg", "/proxies")
+      const pxMsg = await waitFor(() =>
+        tg.calls.find((c) => c.method === "sendMessage" && /Прокси<\/b> \(10\)/i.test(c.body.text))
+      )
+      const orderOnPage1 = ["NL-Fast", "FI-Fast", "DE-Fast", "US-Fast", "SG-Fast", "JP-Fast", "NL-Second", "DE-Second"]
+      let prevPos = -1
+      for (const name of orderOnPage1) {
+        const pos = pxMsg.body.text.indexOf(name)
+        assert.ok(pos > prevPos, `Expected ${name} after previous proxy in page 1`)
+        prevPos = pos
+      }
+      assert.equal(pxMsg.body.text.includes("FI-Second"), false)
+
+      // Navigate to page 2 of proxies -> shows FI-Second (95ms) and US-Slow (180ms)
+      const pxNavRow = pxMsg.body.reply_markup.inline_keyboard.find((r) => r.some((b) => /1\/2/.test(b.text)))
+      assert.ok(pxNavRow)
+      const pxNextCb = pxNavRow.find((b) => /Вперёд/.test(b.text)).callback_data
+      tg.pushCallback(1001, 1001, "alice_tg", 802, pxNextCb)
+      const pxPage2 = await waitFor(() =>
+        tg.calls.find((c) => c.method === "editMessageText" && /FI-Second/.test(c.body.text) && /US-Slow/.test(c.body.text))
+      )
+      assert.ok(pxPage2.body.text.indexOf("FI-Second") < pxPage2.body.text.indexOf("US-Slow"))
+    } finally {
+      await plugin.onStop()
+      await tg.close()
+      engServer.closeAllConnections?.()
+      await new Promise((resolve) => engServer.close(resolve))
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

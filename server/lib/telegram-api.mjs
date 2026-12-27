@@ -2,7 +2,7 @@
  * Lightweight zero-dependency Telegram Bot API client with 429 retry-after backoff,
  * automatic >4096-char message chunking, HTML parse fallback, and proxy support.
  */
-import { splitTelegramMessage, stripTelegramHtml } from "./format.mjs"
+import { splitTelegramMessage, stripTelegramHtml, truncateTelegramHtml } from "./format.mjs"
 import { requestJson } from "./http-client.mjs"
 
 export class TelegramApiError extends Error {
@@ -181,14 +181,13 @@ export class TelegramApiClient {
 
   async editMessageText(chatId, messageId, text, opts = {}) {
     const parseMode = opts.parseMode === undefined ? "HTML" : opts.parseMode
-    const chunks = splitTelegramMessage(text, 4000, parseMode)
-    const first = chunks[0] || { text: " ", parseMode }
+    const prepared = truncateTelegramHtml(text, 4000, parseMode)
     const payload = {
       chat_id: chatId,
       message_id: messageId,
-      text: first.text,
+      text: prepared.text,
       disable_web_page_preview: opts.disableWebPagePreview !== false,
-      ...(first.parseMode ? { parse_mode: first.parseMode } : {}),
+      ...(prepared.parseMode ? { parse_mode: prepared.parseMode } : {}),
       ...(opts.replyMarkup ? { reply_markup: opts.replyMarkup } : {}),
     }
 
@@ -199,10 +198,10 @@ export class TelegramApiClient {
         if (/message is not modified/i.test(err.description)) {
           return { unchanged: true }
         }
-        if (first.parseMode && /can't parse entities|parse/i.test(err.description)) {
+        if (prepared.parseMode && /can't parse entities|parse/i.test(err.description)) {
           const fallback = {
             ...payload,
-            text: stripTelegramHtml(first.text),
+            text: stripTelegramHtml(prepared.text),
           }
           delete fallback.parse_mode
           return await this.call("editMessageText", fallback, { timeoutMs: 15_000 })

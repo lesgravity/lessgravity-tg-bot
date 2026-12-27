@@ -15,10 +15,13 @@ import {
   formatResetEta,
   healthBadge,
   markdownToTelegramHtml,
+  osPlatformIcon,
   renderProgressBar,
   sessionStatusBadge,
   sessionStatusIcon,
+  sortProxiesByCountryRoundRobin,
   truncate,
+  truncateMarkdown,
 } from "./format.mjs"
 import { normalizeLang, t } from "./i18n.mjs"
 import {
@@ -84,6 +87,7 @@ export class BotController {
 
     this.pendingInputs = new Map() // chatId -> { kind, ... }
     this.multiSelectPicks = new Map() // `${chatId}:${questionId}` -> Set<number>
+    this.sessionLastMsgCache = new Map() // `${sessionId}:${updatedAt}` -> { lastMessageAt: string | null, hasMessages: boolean, cachedAt: number }
   }
 
   #parseAllowedIds() {
@@ -219,6 +223,7 @@ export class BotController {
       this.engine.sendMessage(token, chat.activeSessionId, { content: text })
     )
     if (!res) return
+    this.notifier?.recordSessionActivity?.(chat.activeSessionId, new Date().toISOString())
 
     const detail = await this.engine.getSession(token, chat.activeSessionId, { limit: 1 }).catch(() => null)
     const title = detail?.session?.title || chat.activeSessionId
@@ -376,10 +381,10 @@ export class BotController {
         await this.showModelsList(chat, token, chat.activeSessionId || "", 0)
         break
       case "proxies":
-        await this.showProxiesList(chat, token)
+        await this.showProxiesList(chat, token, 0)
         break
       case "pc":
-        await this.showPcBridge(chat, token)
+        await this.showPcBridge(chat, token, 0, 0)
         break
       case "notifications":
       case "notify":
@@ -530,10 +535,10 @@ export class BotController {
       ],
       [
         { text: t(lang, "menu.btn.models"), callback_data: this.codec.encode("md_list", chat.activeSessionId || "", "0") },
-        { text: t(lang, "menu.btn.proxies"), callback_data: this.codec.encode("px_list") },
+        { text: t(lang, "menu.btn.proxies"), callback_data: this.codec.encode("px_list", "0") },
       ],
       [
-        { text: t(lang, "menu.btn.pc"), callback_data: this.codec.encode("pc_st") },
+        { text: t(lang, "menu.btn.pc"), callback_data: this.codec.encode("pc_st", "0", "0") },
         { text: t(lang, "menu.btn.notify"), callback_data: this.codec.encode("nt_main") },
       ],
     ]
@@ -648,6 +653,7 @@ export class BotController {
     if (!created?.session) return
     await this.store.setActiveSessionId(chat.chatId, created.session.id)
     const s = created.session
+    this.notifier?.recordSessionActivity?.(s.id, s.createdAt || new Date().toISOString())
     await this.telegram.sendMessage(
       chat.chatId,
       t(chat.lang, "sessions.created", {
@@ -668,10 +674,107 @@ export class BotController {
     )
   }
 
+  async #resolveAndSortSessions(token, sessions) {
+    const list = Array.isArray(sessions) ? sessions.slice() : []
+    if (list.length === 0) return []
+
+    const parseMs = (iso) => {
+      const n = Date.parse(iso || "")
+      return Number.isFinite(n) ? n : 0
+    }
+
+    // Preliminary sort by updatedAt DESC so we pick the right candidates to verify real last-message timestamps
+    list.sort((a, b) => parseMs(b.updatedAt || b.createdAt) - parseMs(a.updatedAt || a.createdAt))
+
+    // Probe real lastMessageAt for top sessions (defeats background `.followg` syncs that touch `updated_at` in reverse order)
+    const now = Date.now()
+    const probeCandidates = list.slice(0, 18).filter((s) => {
+      if (s.lastMessageAt) return false
+      const cacheKey = `${s.id}:${s.updatedAt || ""}`
+      const hit = this.sessionLastMsgCache.get(cacheKey)
+      return !hit || now - hit.cachedAt > 5 * 60_000
+    })
+
+    if (probeCandidates.length > 0 && typeof this.engine.getSessionLatestMessages === "function") {
+      const CONCURRENCY = 6
+      for (let i = 0; i < probeCandidates.length; i += CONCURRENCY) {
+        const batch = probeCandidates.slice(i, i + CONCURRENCY)
+        await Promise.all(
+          batch.map(async (s) => {
+            const cacheKey = `${s.id}:${s.updatedAt || ""}`
+            try {
+              const res = await this.engine.getSessionLatestMessages(token, s.id, 1)
+              const msgs = Array.isArray(res?.messages) ? res.messages : []
+              const latest = msgs.length > 0 ? msgs[msgs.length - 1] : null
+              const lastMessageAt = latest?.createdAt || null
+              this.sessionLastMsgCache.set(cacheKey, {
+                lastMessageAt,
+                hasMessages: msgs.length > 0 || Number(res?.totalMessages || 0) > 0,
+                cachedAt: Date.now(),
+              })
+              if (this.sessionLastMsgCache.size > 500) {
+                const oldest = this.sessionLastMsgCache.keys().next().value
+                if (oldest !== undefined) this.sessionLastMsgCache.delete(oldest)
+              }
+            } catch {
+              // Endpoint unavailable or transient error — fall back cleanly to updatedAt
+            }
+          })
+        )
+      }
+    }
+
+    const statusRank = (st) => {
+      if (st === "running") return 0
+      if (st === "awaiting_user_input" || st === "awaiting_pc_approval") return 1
+      return 2
+    }
+
+    const enriched = list.map((s) => {
+      const liveIso = this.notifier?.getSessionLastActivity?.(s.id) || null
+      const liveMs = parseMs(liveIso)
+      const createdMs = parseMs(s.createdAt)
+      const updatedMs = parseMs(s.updatedAt)
+
+      let effectiveMs = Math.max(liveMs, updatedMs, createdMs)
+      if (s.lastMessageAt) {
+        effectiveMs = Math.max(liveMs, parseMs(s.lastMessageAt), createdMs)
+      } else {
+        const hit = this.sessionLastMsgCache.get(`${s.id}:${s.updatedAt || ""}`)
+        if (hit) {
+          if (hit.lastMessageAt) {
+            // Real last message timestamp takes precedence over background metadata updatedAt!
+            effectiveMs = Math.max(liveMs, parseMs(hit.lastMessageAt), createdMs)
+          } else if (!hit.hasMessages) {
+            // Empty newly-created session
+            effectiveMs = Math.max(liveMs, createdMs, updatedMs)
+          }
+        }
+      }
+
+      return {
+        ...s,
+        _effectiveActivityMs: effectiveMs,
+        _effectiveActivityAt: effectiveMs > 0 ? new Date(effectiveMs).toISOString() : s.updatedAt || s.createdAt,
+      }
+    })
+
+    enriched.sort((a, b) => {
+      const sr = statusRank(a.status) - statusRank(b.status)
+      if (sr !== 0) return sr
+      const diff = b._effectiveActivityMs - a._effectiveActivityMs
+      if (diff !== 0) return diff
+      return parseMs(b.updatedAt || b.createdAt) - parseMs(a.updatedAt || a.createdAt)
+    })
+
+    return enriched
+  }
+
   async showSessionsList(chat, token, page = 0, messageId = null) {
-    const res = await this.#withEngineCall(chat, () => this.engine.listSessions(token, 50))
+    const res = await this.#withEngineCall(chat, () => this.engine.listSessions(token, 200))
     if (!res) return
-    const list = Array.isArray(res.sessions) ? res.sessions : []
+    const rawList = Array.isArray(res.sessions) ? res.sessions : []
+    const list = await this.#resolveAndSortSessions(token, rawList)
     const perPage = 6
     const totalPages = Math.max(1, Math.ceil(list.length / perPage))
     const p = Math.max(0, Math.min(totalPages - 1, Number(page) || 0))
@@ -692,7 +795,7 @@ export class BotController {
               statusIcon: sessionStatusIcon(s.status),
               title: escapeHtml(truncate(s.title || s.id, 48)),
               model: escapeHtml(s.model || "auto"),
-              updated: formatRelativeTime(s.updatedAt, chat.lang),
+              updated: formatRelativeTime(s._effectiveActivityAt || s.updatedAt, chat.lang),
             })
         )
         rows.push([
@@ -769,7 +872,7 @@ export class BotController {
         { text: t(chat.lang, "sessions.btn.rename"), callback_data: this.codec.encode("ss_ren", s.id) },
       ],
       [
-        { text: t(chat.lang, "sessions.btn.queue", { count: queueCount }), callback_data: this.codec.encode("ss_q", s.id) },
+        { text: t(chat.lang, "sessions.btn.queue", { count: queueCount }), callback_data: this.codec.encode("ss_q", s.id, "0") },
         { text: t(chat.lang, "sessions.btn.delete"), callback_data: this.codec.encode("ss_delc", s.id) },
       ],
       [
@@ -800,7 +903,7 @@ export class BotController {
     } else {
       for (const m of slice) {
         const who = m.role === "user" ? "👤 <b>User</b>" : m.role === "assistant" ? "🤖 <b>Assistant</b>" : `⚙️ <b>${escapeHtml(m.role)}</b>`
-        const body = truncate(String(m.content || ""), 700)
+        const body = truncateMarkdown(String(m.content || ""), 700)
         lines.push(`${who}${m.model ? ` <code>${escapeHtml(m.model)}</code>` : ""}\n${markdownToTelegramHtml(body)}`)
         lines.push("")
       }
@@ -824,33 +927,47 @@ export class BotController {
     })
   }
 
-  async showSessionQueue(chat, token, sessionId, messageId = null) {
+  async showSessionQueue(chat, token, sessionId, page = 0, messageId = null) {
     const [detail, qRes] = await Promise.all([
       this.#withEngineCall(chat, () => this.engine.getSession(token, sessionId, { limit: 1 })),
       this.#withEngineCall(chat, () => this.engine.getQueue(token, sessionId)),
     ])
     if (!detail?.session || !qRes) return
     const queue = Array.isArray(qRes.queue) ? qRes.queue : []
+    const perPage = 6
+    const totalPages = Math.max(1, Math.ceil(queue.length / perPage))
+    const p = Math.max(0, Math.min(totalPages - 1, Number(page) || 0))
+    const slice = queue.slice(p * perPage, (p + 1) * perPage)
+
     const lines = [t(chat.lang, "queue.title", { title: escapeHtml(detail.session.title || sessionId) }), ""]
     const rows = []
 
-    if (queue.length === 0) {
+    if (slice.length === 0) {
       lines.push(t(chat.lang, "queue.empty"))
     } else {
-      queue.slice(0, 8).forEach((item, idx) => {
-        lines.push(`<b>${idx + 1}.</b> ${escapeHtml(truncate(item.content || "", 120))}`)
+      slice.forEach((item, localIdx) => {
+        const globalIdx = p * perPage + localIdx
+        lines.push(`<b>${globalIdx + 1}.</b> ${escapeHtml(truncate(item.content || "", 120))}`)
         rows.push([
           {
-            text: t(chat.lang, "queue.btn.clearItem", { idx: String(idx + 1) }),
-            callback_data: this.codec.encode("ss_qdel", sessionId, item.id),
+            text: t(chat.lang, "queue.btn.clearItem", { idx: String(globalIdx + 1) }),
+            callback_data: this.codec.encode("ss_qdel", sessionId, item.id, String(p)),
           },
         ])
       })
-      rows.unshift([{ text: t(chat.lang, "queue.btn.runNext"), callback_data: this.codec.encode("ss_qrun", sessionId) }])
+      rows.unshift([{ text: t(chat.lang, "queue.btn.runNext"), callback_data: this.codec.encode("ss_qrun", sessionId, String(p)) }])
+    }
+
+    if (totalPages > 1) {
+      const nav = []
+      if (p > 0) nav.push({ text: t(chat.lang, "common.prev"), callback_data: this.codec.encode("ss_q", sessionId, String(p - 1)) })
+      nav.push({ text: `${p + 1}/${totalPages}`, callback_data: this.codec.encode("noop") })
+      if (p < totalPages - 1) nav.push({ text: t(chat.lang, "common.next"), callback_data: this.codec.encode("ss_q", sessionId, String(p + 1)) })
+      rows.push(nav)
     }
 
     rows.push([
-      { text: t(chat.lang, "common.refresh"), callback_data: this.codec.encode("ss_q", sessionId) },
+      { text: t(chat.lang, "common.refresh"), callback_data: this.codec.encode("ss_q", sessionId, String(p)) },
       { text: t(chat.lang, "common.back"), callback_data: this.codec.encode("ss_open", sessionId) },
     ])
     await this.telegram.editOrSend(chat.chatId, messageId, lines.join("\n"), {
@@ -1047,29 +1164,55 @@ export class BotController {
     })
   }
 
-  async showProxiesList(chat, token, messageId = null) {
+  async showProxiesList(chat, token, page = 0, messageId = null) {
     const res = await this.#withEngineCall(chat, () => this.engine.listProxies(token))
     if (!res) return
-    const list = Array.isArray(res.proxies) ? res.proxies : []
-    const lines = [t(chat.lang, "proxies.title", { count: list.length }), ""]
+    const rawList = Array.isArray(res.proxies) ? res.proxies : []
+    const list = sortProxiesByCountryRoundRobin(rawList)
+    const perPage = 8
+    const totalPages = Math.max(1, Math.ceil(list.length / perPage))
+    const p = Math.max(0, Math.min(totalPages - 1, Number(page) || 0))
+    const slice = list.slice(p * perPage, (p + 1) * perPage)
+
+    const lines = [t(chat.lang, "proxies.title", { count: list.length })]
+    if (list.length > 0) {
+      lines.push(t(chat.lang, "proxies.subtitle"))
+    }
+    lines.push("")
     const rows = []
 
-    if (list.length === 0) {
+    if (slice.length === 0) {
       lines.push(t(chat.lang, "proxies.empty"))
     } else {
-      for (const px of list.slice(0, 12)) {
-        const cc = px.country ? ` [${escapeHtml(px.country)}]` : ""
-        lines.push(`• <b>${escapeHtml(px.name || px.id)}</b>${cc} — ${healthBadge(px.healthStatus, chat.lang)} (${Number(px.latencyMs) || 0} мс)`)
+      for (const px of slice) {
+        const cc = px.country ? ` [${escapeHtml(String(px.country).toUpperCase())}]` : ""
+        const pingVal = Number(px.latencyMs)
+        const pingText =
+          Number.isFinite(pingVal) && pingVal > 0
+            ? `${Math.round(pingVal)} ${chat.lang === "en" ? "ms" : "мс"}`
+            : "—"
+        lines.push(
+          `• <b>${escapeHtml(truncate(px.name || px.id, 36))}</b>${cc} — ${healthBadge(px.healthStatus, chat.lang)} (${pingText})`
+        )
         rows.push([
           {
-            text: `🔎 ${truncate(px.name || px.id, 38)}`,
-            callback_data: this.codec.encode("px_prb", px.id),
+            text: `🔎 ${px.country ? `[${String(px.country).toUpperCase()}] ` : ""}${truncate(px.name || px.id, 30)} (${pingText})`,
+            callback_data: this.codec.encode("px_prb", px.id, String(p)),
           },
         ])
       }
     }
+
+    if (totalPages > 1) {
+      const nav = []
+      if (p > 0) nav.push({ text: t(chat.lang, "common.prev"), callback_data: this.codec.encode("px_list", String(p - 1)) })
+      nav.push({ text: `${p + 1}/${totalPages}`, callback_data: this.codec.encode("noop") })
+      if (p < totalPages - 1) nav.push({ text: t(chat.lang, "common.next"), callback_data: this.codec.encode("px_list", String(p + 1)) })
+      rows.push(nav)
+    }
+
     rows.push([
-      { text: t(chat.lang, "common.refresh"), callback_data: this.codec.encode("px_list") },
+      { text: t(chat.lang, "common.refresh"), callback_data: this.codec.encode("px_list", String(p)) },
       { text: t(chat.lang, "common.menu"), callback_data: this.codec.encode("menu") },
     ])
     await this.telegram.editOrSend(chat.chatId, messageId, lines.join("\n"), {
@@ -1077,40 +1220,104 @@ export class BotController {
     })
   }
 
-  async showPcBridge(chat, token, messageId = null) {
+  async showPcBridge(chat, token, pcPage = 0, apPage = 0, messageId = null) {
     const [pcRes, apRes] = await Promise.all([
       this.#withEngineCall(chat, () => this.engine.getPcBridgeStatus(token)),
       this.#withEngineCall(chat, () => this.engine.listPcApprovals(token, "pending")),
     ])
     if (!pcRes) return
 
-    const lines = [t(chat.lang, "pc.title"), ""]
-    if (pcRes.allowPcBridge === false) {
-      lines.push(t(chat.lang, "pc.disabled"))
-    } else {
-      lines.push(t(chat.lang, pcRes.online ? "pc.online" : "pc.offline"))
-      if (pcRes.boundPc?.hostname) {
-        lines.push(`PC: <code>${escapeHtml(pcRes.boundPc.hostname)}</code>`)
-      }
-    }
-    lines.push("")
+    const rawClients = Array.isArray(pcRes.clients)
+      ? pcRes.clients
+      : pcRes.boundPc && pcRes.online
+        ? [pcRes.boundPc]
+        : []
+
+    const clients = rawClients.slice().sort((a, b) => {
+      const aBeat = Date.parse(a?.lastHeartbeatAt || a?.connectedAt || "") || 0
+      const bBeat = Date.parse(b?.lastHeartbeatAt || b?.connectedAt || "") || 0
+      return bBeat - aBeat
+    })
+
+    const pcPerPage = 5
+    const pcTotalPages = Math.max(1, Math.ceil(clients.length / pcPerPage))
+    const pPc = Math.max(0, Math.min(pcTotalPages - 1, Number(pcPage) || 0))
+    const pcSlice = clients.slice(pPc * pcPerPage, (pPc + 1) * pcPerPage)
 
     const approvals = Array.isArray(apRes?.approvals) ? apRes.approvals : []
+    const apPerPage = 5
+    const apTotalPages = Math.max(1, Math.ceil(approvals.length / apPerPage))
+    const pAp = Math.max(0, Math.min(apTotalPages - 1, Number(apPage) || 0))
+    const apSlice = approvals.slice(pAp * apPerPage, (pAp + 1) * apPerPage)
+
+    const lines = [t(chat.lang, "pc.title"), ""]
     const rows = []
+
+    if (pcRes.allowPcBridge === false) {
+      lines.push(t(chat.lang, "pc.disabled"))
+    } else if (clients.length === 0) {
+      lines.push(t(chat.lang, "pc.offline"))
+    } else {
+      lines.push(t(chat.lang, "pc.online", { count: clients.length }))
+      lines.push("")
+      pcSlice.forEach((c, idx) => {
+        const num = pPc * pcPerPage + idx + 1
+        const icon = osPlatformIcon(c.platform)
+        const host = escapeHtml(c.hostname || c.clientId || `PC #${num}`)
+        const osMeta = [c.platform, c.arch].filter(Boolean).join("/")
+        const beat = formatRelativeTime(c.lastHeartbeatAt || c.connectedAt, chat.lang)
+        const ownerSuffix =
+          chat.role === "admin" && c.userId && c.userId !== chat.userId
+            ? ` · 👤 <code>${escapeHtml(c.userId)}</code>`
+            : ""
+        const idShort = c.clientId ? ` · <code>${escapeHtml(truncate(c.clientId, 20))}</code>` : ""
+        lines.push(
+          `${num}. ${icon} <b>${host}</b>${osMeta ? ` (<code>${escapeHtml(osMeta)}</code>)` : ""}${ownerSuffix}\n   🟢 ${beat}${idShort}`
+        )
+        if (c.clientId) {
+          rows.push([
+            {
+              text: t(chat.lang, "pc.btn.disconnect", { name: truncate(c.hostname || c.clientId, 26) }),
+              callback_data: this.codec.encode("pc_dc", c.clientId, String(pPc), String(pAp)),
+            },
+          ])
+        }
+      })
+
+      if (pcTotalPages > 1) {
+        const pcNav = []
+        if (pPc > 0) pcNav.push({ text: t(chat.lang, "common.prev"), callback_data: this.codec.encode("pc_st", String(pPc - 1), String(pAp)) })
+        pcNav.push({ text: `🖥 ${pPc + 1}/${pcTotalPages}`, callback_data: this.codec.encode("noop") })
+        if (pPc < pcTotalPages - 1) pcNav.push({ text: t(chat.lang, "common.next"), callback_data: this.codec.encode("pc_st", String(pPc + 1), String(pAp)) })
+        rows.push(pcNav)
+      }
+    }
+
+    lines.push("")
     if (approvals.length === 0) {
       lines.push(t(chat.lang, "pc.noApprovals"))
     } else {
       lines.push(t(chat.lang, "pc.approvalsTitle", { count: approvals.length }))
-      for (const ap of approvals.slice(0, 5)) {
-        lines.push(`• <code>${escapeHtml(ap.toolName)}</code> (${escapeHtml(ap.riskLevel || "medium")}) — ${escapeHtml(truncate(ap.reason || "", 120))}`)
+      for (const ap of apSlice) {
+        lines.push(
+          `• <code>${escapeHtml(ap.toolName)}</code> (${escapeHtml(ap.riskLevel || "medium")}) — ${escapeHtml(truncate(ap.reason || "", 120))}`
+        )
         rows.push([
           { text: `${t(chat.lang, "pc.btn.approve")} ${truncate(ap.toolName, 16)}`, callback_data: this.codec.encode("ap_ok", ap.id) },
           { text: `${t(chat.lang, "pc.btn.deny")} ${truncate(ap.toolName, 16)}`, callback_data: this.codec.encode("ap_no", ap.id) },
         ])
       }
+      if (apTotalPages > 1) {
+        const apNav = []
+        if (pAp > 0) apNav.push({ text: t(chat.lang, "common.prev"), callback_data: this.codec.encode("pc_st", String(pPc), String(pAp - 1)) })
+        apNav.push({ text: `⏳ ${pAp + 1}/${apTotalPages}`, callback_data: this.codec.encode("noop") })
+        if (pAp < apTotalPages - 1) apNav.push({ text: t(chat.lang, "common.next"), callback_data: this.codec.encode("pc_st", String(pPc), String(pAp + 1)) })
+        rows.push(apNav)
+      }
     }
+
     rows.push([
-      { text: t(chat.lang, "common.refresh"), callback_data: this.codec.encode("pc_st") },
+      { text: t(chat.lang, "common.refresh"), callback_data: this.codec.encode("pc_st", String(pPc), String(pAp)) },
       { text: t(chat.lang, "common.menu"), callback_data: this.codec.encode("menu") },
     ])
 
@@ -1374,7 +1581,7 @@ export class BotController {
     const rows = [
       [{ text: t(chat.lang, "admin.btn.sweep"), callback_data: this.codec.encode("adm_swp") }],
       [{ text: t(chat.lang, "admin.btn.clearCooldowns"), callback_data: this.codec.encode("adm_clr") }],
-      [{ text: t(chat.lang, "admin.btn.chats"), callback_data: this.codec.encode("adm_cht") }],
+      [{ text: t(chat.lang, "admin.btn.chats"), callback_data: this.codec.encode("adm_cht", "0") }],
       [{ text: t(chat.lang, "common.menu"), callback_data: this.codec.encode("menu") }],
     ]
     await this.telegram.editOrSend(chat.chatId, messageId, text, {
@@ -1535,17 +1742,17 @@ export class BotController {
       return
     }
     if (action === "ss_q") {
-      await this.showSessionQueue(chat, token, args[0], messageId)
+      await this.showSessionQueue(chat, token, args[0], Number(args[1] || 0), messageId)
       return
     }
     if (action === "ss_qdel") {
       await this.#withEngineCall(chat, () => this.engine.deleteQueueItem(token, args[0], args[1]))
-      await this.showSessionQueue(chat, token, args[0], messageId)
+      await this.showSessionQueue(chat, token, args[0], Number(args[2] || 0), messageId)
       return
     }
     if (action === "ss_qrun") {
       await this.#withEngineCall(chat, () => this.engine.runNextQueueItem(token, args[0]))
-      await this.showSessionQueue(chat, token, args[0], messageId)
+      await this.showSessionQueue(chat, token, args[0], Number(args[1] || 0), messageId)
       return
     }
     if (action === "ss_delc") {
@@ -1632,10 +1839,11 @@ export class BotController {
 
     // --- Proxies callbacks ---
     if (action === "px_list") {
-      await this.showProxiesList(chat, token, messageId)
+      await this.showProxiesList(chat, token, Number(args[0] || 0), messageId)
       return
     }
     if (action === "px_prb") {
+      const page = Number(args[1] || 0)
       const res = await this.#withEngineCall(chat, () => this.engine.probeProxy(token, args[0]))
       if (res) {
         const px = res.proxy || res
@@ -1649,14 +1857,23 @@ export class BotController {
             country: escapeHtml(px.country || res.country || ""),
           })
         )
-        await this.showProxiesList(chat, token, messageId)
+        await this.showProxiesList(chat, token, page, messageId)
       }
       return
     }
 
     // --- PC Bridge & Approvals ---
     if (action === "pc_st") {
-      await this.showPcBridge(chat, token, messageId)
+      await this.showPcBridge(chat, token, Number(args[0] || 0), Number(args[1] || 0), messageId)
+      return
+    }
+    if (action === "pc_dc") {
+      const [clientId, pcPg, apPg] = args
+      const res = await this.#withEngineCall(chat, () => this.engine.disconnectPcBridge(token, clientId))
+      if (res) {
+        await this.telegram.sendMessage(chatId, t(chat.lang, "pc.disconnected", { id: escapeHtml(clientId) }))
+        await this.showPcBridge(chat, token, Number(pcPg || 0), Number(apPg || 0), messageId)
+      }
       return
     }
     if (action === "ap_ok" || action === "ap_no") {
@@ -1718,16 +1935,27 @@ export class BotController {
         }
       } else if (action === "adm_cht") {
         const all = this.store.getAllChats()
+        const perPage = 8
+        const totalPages = Math.max(1, Math.ceil(all.length / perPage))
+        const p = Math.max(0, Math.min(totalPages - 1, Number(args[0] || 0)))
+        const slice = all.slice(p * perPage, (p + 1) * perPage)
         const lines = [t(chat.lang, "admin.chatsTitle", { count: all.length }), ""]
-        for (const c of all.slice(0, 30)) {
+        for (const c of slice) {
           lines.push(
             `• <b>${escapeHtml(c.displayName || c.username)}</b> (<code>${escapeHtml(c.username)}</code> · ${escapeHtml(c.role)}) — TG: <code>${escapeHtml(c.chatId)}</code>${c.telegramUsername ? ` @${escapeHtml(c.telegramUsername)}` : ""}`
           )
         }
+        const rows = []
+        if (totalPages > 1) {
+          const nav = []
+          if (p > 0) nav.push({ text: t(chat.lang, "common.prev"), callback_data: this.codec.encode("adm_cht", String(p - 1)) })
+          nav.push({ text: `${p + 1}/${totalPages}`, callback_data: this.codec.encode("noop") })
+          if (p < totalPages - 1) nav.push({ text: t(chat.lang, "common.next"), callback_data: this.codec.encode("adm_cht", String(p + 1)) })
+          rows.push(nav)
+        }
+        rows.push([{ text: t(chat.lang, "common.back"), callback_data: this.codec.encode("adm_main") }])
         await this.telegram.editOrSend(chatId, messageId, lines.join("\n"), {
-          replyMarkup: {
-            inline_keyboard: [[{ text: t(chat.lang, "common.back"), callback_data: this.codec.encode("adm_main") }]],
-          },
+          replyMarkup: { inline_keyboard: rows },
         })
       }
     }

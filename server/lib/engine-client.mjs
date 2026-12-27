@@ -91,7 +91,7 @@ export class EngineClient {
     return await this.#request("GET", "/api/dashboard/overview", { token })
   }
 
-  async listSessions(token, limit = 50) {
+  async listSessions(token, limit = 200) {
     return await this.#request("GET", `/api/sessions?limit=${encodeURIComponent(limit)}`, { token })
   }
 
@@ -105,6 +105,14 @@ export class EngineClient {
     else if (limit) qs.set("limit", String(limit))
     const suffix = qs.toString() ? `?${qs.toString()}` : ""
     return await this.#request("GET", `/api/sessions/${encodeURIComponent(sessionId)}${suffix}`, { token })
+  }
+
+  async getSessionLatestMessages(token, sessionId, limit = 1) {
+    return await this.#request(
+      "GET",
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages?limit=${encodeURIComponent(limit)}`,
+      { token, timeoutMs: 3_000 }
+    )
   }
 
   async updateSession(token, sessionId, patch) {
@@ -229,6 +237,11 @@ export class EngineClient {
 
   async getPcBridgeStatus(token) {
     return await this.#request("GET", "/api/pc-bridge/status", { token })
+  }
+
+  async disconnectPcBridge(token, clientId = "") {
+    const qs = clientId ? `?clientId=${encodeURIComponent(clientId)}` : ""
+    return await this.#request("DELETE", `/api/pc-bridge/binding${qs}`, { token })
   }
 
   async listPcApprovals(token, status = "pending") {

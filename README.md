@@ -35,11 +35,11 @@ Installs globally across your Lessgravity Engine server, subscribes directly to 
   - Encrypts tokens at rest using **AES-256-GCM** (key stored in `.vault.key` with `0600` permissions);
   - Executes every Engine API call strictly with the user's own token, preserving RBAC isolation and shared-account masking.
 - **Session Management from Telegram**:
-  - Browse sessions, create new ones (`/new`), attach an active session, and use **direct chat mode** (any plain message goes straight to the agent and is automatically queued if the session is busy);
-  - View message history (`/history`), stop (`/stop`), continue, compact context, switch models, rename, manage the queue, and delete sessions.
-- **Account Status & Quotas**:
+  - Browse paginated sessions sorted by true latest activity, create new ones (`/new`), attach an active session, and use **direct chat mode** (any plain message goes straight to the agent and is automatically queued if the session is busy);
+  - View Markdown-rendered message history (`/history`) with clean `...` truncation, stop (`/stop`), continue, compact context, switch models, rename, manage paginated queues, and delete sessions.
+- **Account Status, Proxies & Multi-PC Bridge**:
   - Visual progress bars for remaining quota, 5h / weekly windows, model groups (`Claude / GPT`, `Gemini`, `PAYG` balance), and reset countdowns;
-  - Force-refresh quotas, toggle accounts on/off, check 24h server stats (`/status`), inspect proxies (`/proxies`), and monitor PC Bridge (`/pc`).
+  - Force-refresh quotas, toggle accounts on/off, check 24h server stats (`/status`), inspect paginated proxies sorted by fastest-per-localization ping first (`/proxies`), and monitor all unlimited simultaneous PC Bridge connections with pagination & disconnect controls (`/pc`).
 - **Interactive Approvals & Agent Questions**:
   - PC tool approval requests (`pc_approval.requested`) arrive with inline **Approve / Reject** buttons;
   - Agent questions (`session.question`) support single-select, multi-select, and custom text replies.

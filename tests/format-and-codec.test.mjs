@@ -5,11 +5,16 @@ import {
   escapeHtml,
   formatDuration,
   formatNumber,
+  hasBalancedTags,
   healthBadge,
   markdownToTelegramHtml,
   renderProgressBar,
   sessionStatusBadge,
+  sortProxiesByCountryRoundRobin,
   splitTelegramMessage,
+  truncate,
+  truncateMarkdown,
+  truncateTelegramHtml,
 } from "../server/lib/format.mjs"
 
 describe("Formatting & CallbackCodec", () => {
@@ -86,5 +91,80 @@ describe("Formatting & CallbackCodec", () => {
       codec.encode("x", "a".repeat(80) + i)
     }
     assert.equal(codec.decode(longData), null)
+  })
+
+  it("renders complex Markdown (headings with bold, file/sandbox links, blockquotes, lists, Cyrillic italic) cleanly", () => {
+    const md = [
+      "### **Заголовок** с `code`",
+      "> Первая строка цитаты",
+      "> Вторая строка с *курсивом*",
+      "- Пункт с [WorkspaceView.tsx](file:///Users/artem/WorkspaceView.tsx)",
+      "* Пункт с [plan.md](sandbox:///temp/plan.md) и _курсив_",
+      "***Жирный курсив*** и ~~зачёркнутый~~ и var_name_ok",
+      "---",
+    ].join("\n")
+
+    const html = markdownToTelegramHtml(md)
+    assert.equal(hasBalancedTags(html), true)
+    assert.equal(html.includes("<b><b>"), false)
+    assert.ok(html.includes("<b>Заголовок с <code>code</code></b>"))
+    assert.ok(html.includes("<blockquote>Первая строка цитаты\nВторая строка с <i>курсивом</i></blockquote>"))
+    assert.ok(html.includes("• Пункт с <code>WorkspaceView.tsx</code>"))
+    assert.ok(html.includes("• Пункт с <code>plan.md</code> и <i>курсив</i>"))
+    assert.ok(html.includes("<b><i>Жирный курсив</i></b>"))
+    assert.ok(html.includes("<s>зачёркнутый</s>"))
+    assert.ok(html.includes("var_name_ok"))
+    assert.ok(html.includes("──────────"))
+  })
+
+  it("truncates plain text, Markdown, and HTML cleanly with trailing '...'", () => {
+    const plain = truncate("Hello world from Lessgravity bot testing truncation", 24)
+    assert.ok(plain.endsWith("..."))
+    assert.ok(plain.length <= 24)
+
+    // Cut mid-code-fence -> closes code fence and ends with '...'
+    const longCodeMd = "Intro\n```js\n" + "const a = 1;\n".repeat(40) + "```"
+    const cutMd = truncateMarkdown(longCodeMd, 120)
+    assert.ok(cutMd.endsWith("..."))
+    const htmlFromCut = markdownToTelegramHtml(cutMd)
+    assert.equal(hasBalancedTags(htmlFromCut), true)
+    assert.ok(htmlFromCut.includes("<pre><code class=\"language-js\">"))
+    assert.ok(htmlFromCut.includes("..."))
+
+    // Cut mid-link and mid-bold -> strips broken markers and ends with '...'
+    const midLink = "Check out **important text** and [VeryLongLinkName](https://example.com/some/very/long/path/here)"
+    const cutLink = truncateMarkdown(midLink, 52)
+    assert.ok(cutLink.endsWith("..."))
+    assert.equal(cutLink.includes("https://"), false)
+
+    // HTML-safe truncation keeps balanced tags and ends with '...'
+    const longHtml = `<b>Header</b>\n<pre>${"line_content ".repeat(50)}</pre>`
+    const truncHtml = truncateTelegramHtml(longHtml, 120, "HTML")
+    assert.equal(truncHtml.parseMode, "HTML")
+    assert.equal(truncHtml.truncated, true)
+    assert.equal(hasBalancedTags(truncHtml.text), true)
+    assert.ok(truncHtml.text.endsWith("..."))
+  })
+
+  it("sorts proxies by fastest per localization sorted by ping, then 2nd fastest tier, etc.", () => {
+    const proxies = [
+      { id: "de2", name: "DE-2", country: "DE", healthStatus: "healthy", latencyMs: 90, enabled: true },
+      { id: "de1", name: "DE-1", country: "DE", healthStatus: "healthy", latencyMs: 40, enabled: true },
+      { id: "de3", name: "DE-3", country: "DE", healthStatus: "blocked", latencyMs: 20, enabled: true },
+      { id: "nl2", name: "NL-2", country: "NL", healthStatus: "healthy", latencyMs: 60, enabled: true },
+      { id: "nl1", name: "NL-1", country: "NL", healthStatus: "healthy", latencyMs: 25, enabled: true },
+      { id: "us2", name: "US-2", country: "US", healthStatus: "healthy", latencyMs: 150, enabled: true },
+      { id: "us1", name: "US-1", country: "US", healthStatus: "healthy", latencyMs: 120, enabled: true },
+      { id: "fi1", name: "FI-1", country: "FI", healthStatus: "healthy", latencyMs: 35, enabled: true },
+      { id: "unk1", name: "Unk-1", country: "", healthStatus: "healthy", latencyMs: 50, enabled: true },
+    ]
+    const sorted = sortProxiesByCountryRoundRobin(proxies)
+    // Tier 0 (fastest from each country, sorted by ping): NL(25), FI(35), DE(40), Unk(50), US(120)
+    // Tier 1 (2nd fastest from each country, sorted by ping): NL(60), DE(90), US(150)
+    // Tier 2 (3rd): DE-3 (blocked)
+    assert.deepEqual(
+      sorted.map((p) => p.id),
+      ["nl1", "fi1", "de1", "unk1", "us1", "nl2", "de2", "us2", "de3"]
+    )
   })
 })

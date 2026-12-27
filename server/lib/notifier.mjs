@@ -13,6 +13,7 @@ import {
   markdownToTelegramHtml,
   renderProgressBar,
   truncate,
+  truncateMarkdown,
 } from "./format.mjs"
 import { t } from "./i18n.mjs"
 import { EngineApiError } from "./engine-client.mjs"
@@ -93,6 +94,7 @@ export class NotificationDispatcher {
     this.lowBalanceAlertState = new Map() // `${chatId}:${accountId}` -> boolean
     this.activeSessionRuns = new Set() // sessionId
     this.latestAssistantBySession = new Map() // sessionId -> { text, model, ts }
+    this.lastActivityBySession = new Map() // sessionId -> ISO timestamp of real message/run activity
     this.questionMessages = new Map() // questionId -> [{ chatId, messageId, sessionId, question }]
     this.approvalMessages = new Map() // approvalId -> [{ chatId, messageId, approval }]
     this.notifiedCompletedPlans = new Set() // `${sessionId}:${title}:${stepsCount}`
@@ -146,6 +148,26 @@ export class NotificationDispatcher {
     }
   }
 
+  recordSessionActivity(sessionId, iso = new Date().toISOString()) {
+    const sid = String(sessionId || "")
+    if (!sid) return
+    const nextMs = Date.parse(iso)
+    if (!Number.isFinite(nextMs)) return
+    const prevIso = this.lastActivityBySession.get(sid)
+    const prevMs = prevIso ? Date.parse(prevIso) : 0
+    if (nextMs >= prevMs) {
+      this.lastActivityBySession.set(sid, new Date(nextMs).toISOString())
+      if (this.lastActivityBySession.size > 1000) {
+        const oldest = this.lastActivityBySession.keys().next().value
+        if (oldest !== undefined) this.lastActivityBySession.delete(oldest)
+      }
+    }
+  }
+
+  getSessionLastActivity(sessionId) {
+    return this.lastActivityBySession.get(String(sessionId || "")) || null
+  }
+
   async observeAccount(account, action = "updated", opts = {}) {
     await this.#processObservedAccount(account, action, opts)
   }
@@ -171,6 +193,9 @@ export class NotificationDispatcher {
 
       if (type === "session.message") {
         const msg = payload.message
+        if (event.sessionId) {
+          this.recordSessionActivity(event.sessionId, msg?.createdAt || event.timestamp || new Date().toISOString())
+        }
         if (event.sessionId && msg && msg.role === "assistant" && typeof msg.content === "string" && msg.content.trim()) {
           this.latestAssistantBySession.set(String(event.sessionId), {
             text: msg.content,
@@ -513,6 +538,10 @@ export class NotificationDispatcher {
     const reason = String(payload.reason || "")
     if (!sessionId || !userId) return
 
+    if (status === "running" || reason === "completed" || status === "error") {
+      this.recordSessionActivity(sessionId, event.timestamp || new Date().toISOString())
+    }
+
     if (status === "running") {
       this.activeSessionRuns.add(sessionId)
       return
@@ -570,7 +599,7 @@ export class NotificationDispatcher {
       }
 
       const durText = durMs >= 1000 ? ` · ${(durMs / 1000).toFixed(1)}${chat.lang === "en" ? "s" : "с"}` : ""
-      const preview = previewRaw ? markdownToTelegramHtml(truncate(previewRaw, maxChars)) : ""
+      const preview = previewRaw ? markdownToTelegramHtml(truncateMarkdown(previewRaw, maxChars)) : ""
       const msgKey = isError ? "alert.sessionError" : "alert.sessionDone"
       const text = t(chat.lang, msgKey, {
         title: escapeHtml(title),
@@ -673,7 +702,7 @@ export class NotificationDispatcher {
       const msg = t(chat.lang, status === "error" ? "alert.subagentError" : "alert.subagentDone", {
         name: escapeHtml(name),
         metaLine: metaLine ? `\n${metaLine}` : "",
-        detailLine: detailText ? `\n${escapeHtml(detailText)}` : "",
+        detailLine: detailText ? `\n${markdownToTelegramHtml(truncateMarkdown(detailText, 260))}` : "",
       })
       await this.telegram
         .sendMessage(chat.chatId, msg, { replyMarkup: this.#sessionOpenMarkup(chat.lang, sessionId) })
